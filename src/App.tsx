@@ -80,7 +80,8 @@ export default function App() {
   );
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEvent[]>([]);
-  const [subtitlePreview, setSubtitlePreview] = useState<SubtitlePreview | null>(null);
+  const [subtitlePreview, setSubtitlePreview] =
+    useState<SubtitlePreview | null>(null);
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
 
@@ -254,7 +255,7 @@ export default function App() {
       <header className="topbar">
         <div>
           <h1>Saptac</h1>
-          <p className="eyebrow">Turn a video into short subtitles.</p>
+          <p className="eyebrow">vtpnncs cici!</p>
         </div>
         <p className={`inline-status ${modelReady ? "ready" : "missing"}`}>
           {modelReady
@@ -443,7 +444,8 @@ export default function App() {
               <div>
                 <strong>{fileName(job.input_path)}</strong>
                 <p>
-                  {job.language_label} / {friendlyModelName(job.model)} / {job.segment_count ?? 0} subtitle lines
+                  {job.language_label} / {friendlyModelName(job.model)} /{" "}
+                  {job.segment_count ?? 0} subtitle lines
                 </p>
                 {job.error_message ? (
                   <p className="error">{job.error_message}</p>
