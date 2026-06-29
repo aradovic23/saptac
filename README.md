@@ -56,7 +56,7 @@ The simplest release asset is a zipped `.app` bundle:
 ```bash
 ditto -c -k --keepParent \
   src-tauri/target/release/bundle/macos/Saptac.app \
-  Saptac-v0.1.0-aarch64.zip
+  Saptac-v0.1.1-aarch64.zip
 ```
 
 This creates a file you can upload to GitHub Releases and download on another Apple Silicon Mac.
@@ -66,23 +66,23 @@ This creates a file you can upload to GitHub Releases and download on another Ap
 Create a tag and upload the zip as a private GitHub release asset:
 
 ```bash
-gh release create v0.1.0 \
-  Saptac-v0.1.0-aarch64.zip \
-  --title "Saptac v0.1.0" \
+gh release create v0.1.1 \
+  Saptac-v0.1.1-aarch64.zip \
+  --title "Saptac v0.1.1" \
   --notes "Apple Silicon macOS build."
 ```
 
 If you need to update the release later, build a new zip and upload it:
 
 ```bash
-gh release upload v0.1.0 Saptac-v0.1.0-aarch64.zip --clobber
+gh release upload v0.1.1 Saptac-v0.1.1-aarch64.zip --clobber
 ```
 
 ## Install on another Mac
 
 1. Sign in to GitHub with an account that has access to the private repo.
 2. Open the repo's Releases page.
-3. Download `Saptac-v0.1.0-aarch64.zip`.
+3. Download `Saptac-v0.1.1-aarch64.zip`.
 4. Unzip it.
 5. Move `Saptac.app` to `/Applications`.
 6. Right-click `Saptac.app` and choose `Open` the first time.
