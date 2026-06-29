@@ -22,6 +22,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
           language_code TEXT NOT NULL,
           language_label TEXT NOT NULL,
           script TEXT NOT NULL,
+          segment_count INTEGER,
           max_words_per_caption INTEGER NOT NULL,
           status TEXT NOT NULL,
           error_message TEXT,
@@ -55,6 +56,12 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         ",
     )
     .map_err(|err| format!("Could not migrate database: {err}"))?;
+
+    conn.execute(
+        "ALTER TABLE jobs ADD COLUMN segment_count INTEGER",
+        [],
+    )
+    .ok();
 
     Ok(())
 }

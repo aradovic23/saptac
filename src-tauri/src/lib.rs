@@ -52,6 +52,13 @@ async fn reveal_path(path: String) -> Result<(), String> {
         .map_err(|err| format!("Reveal path task failed: {err}"))?
 }
 
+#[tauri::command]
+async fn read_subtitle_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || jobs::read_subtitle_file(path))
+        .await
+        .map_err(|err| format!("Read subtitle task failed: {err}"))?
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -67,6 +74,7 @@ pub fn run() {
             list_jobs,
             open_path,
             reveal_path,
+            read_subtitle_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

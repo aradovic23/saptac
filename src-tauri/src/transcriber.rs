@@ -9,6 +9,7 @@ use whisper_rs::{
 
 #[derive(Clone, Serialize)]
 struct TranscriptEvent {
+    segment_index: i32,
     start_seconds: f32,
     end_seconds: f32,
     text: String,
@@ -56,7 +57,11 @@ pub fn transcribe_wav(
             start_seconds,
             end_seconds,
             text,
-            tokens: best_effort_tokens(&segment),
+            // Whisper token text can be subword/byte-level for these languages,
+            // which produces broken-looking final SRT chunks like "ro vi c".
+            // Keep final subtitle splitting segment-based so it matches the
+            // readable transcript shown live in the UI.
+            tokens: Vec::new(),
         });
     }
 
@@ -108,6 +113,7 @@ fn build_params<'a>(app: &AppHandle, language_code: &'a str) -> FullParams<'a, '
         let _ = transcript_app.emit(
             "saptac://transcript",
             TranscriptEvent {
+                segment_index: segment.segment,
                 start_seconds,
                 end_seconds,
                 text,
@@ -116,32 +122,6 @@ fn build_params<'a>(app: &AppHandle, language_code: &'a str) -> FullParams<'a, '
     });
 
     params
-}
-
-fn best_effort_tokens(segment: &whisper_rs::WhisperSegment<'_>) -> Vec<srt::Token> {
-    let token_count = usize::try_from(segment.n_tokens()).unwrap_or(0);
-    let mut tokens = Vec::with_capacity(token_count);
-
-    for index in 0..token_count {
-        let Some(token) = segment.get_token(index as i32) else {
-            continue;
-        };
-        let Ok(text) = token.to_str_lossy() else {
-            continue;
-        };
-        let text = text.trim().to_string();
-        if text.is_empty() {
-            continue;
-        }
-        let data = token.token_data();
-        tokens.push(srt::Token {
-            start_seconds: centiseconds_to_seconds(data.t0),
-            end_seconds: centiseconds_to_seconds(data.t1),
-            text,
-        });
-    }
-
-    tokens
 }
 
 fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {

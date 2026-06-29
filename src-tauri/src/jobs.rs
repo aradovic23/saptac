@@ -32,6 +32,7 @@ pub struct Job {
     pub language_code: String,
     pub language_label: String,
     pub script: String,
+    pub segment_count: Option<i64>,
     pub max_words_per_caption: i64,
     pub status: String,
     pub error_message: Option<String>,
@@ -47,7 +48,7 @@ pub fn list_jobs(app: &AppHandle) -> Result<Vec<Job>, String> {
         .prepare(
             "
             SELECT id, input_path, output_path, intermediate_srt_path, model,
-              language_code, language_label, script, max_words_per_caption,
+              language_code, language_label, script, segment_count, max_words_per_caption,
               status, error_message, started_at, finished_at, created_at, updated_at
             FROM jobs
             ORDER BY created_at DESC
@@ -85,7 +86,7 @@ pub fn get_job(app: &AppHandle, id: i64) -> Result<Job, String> {
     conn.query_row(
         "
         SELECT id, input_path, output_path, intermediate_srt_path, model,
-          language_code, language_label, script, max_words_per_caption,
+          language_code, language_label, script, segment_count, max_words_per_caption,
           status, error_message, started_at, finished_at, created_at, updated_at
         FROM jobs
         WHERE id = ?1
@@ -111,6 +112,18 @@ pub fn reveal_path(path: String) -> Result<(), String> {
         .status()
         .map_err(|err| format!("Could not reveal path: {err}"))?;
     Ok(())
+}
+
+pub fn read_subtitle_file(path: String) -> Result<String, String> {
+    if !path.to_lowercase().ends_with(".srt") {
+        return Err("Only subtitle files can be previewed here.".to_string());
+    }
+
+    let contents = fs::read_to_string(&path)
+        .or_else(|_| fs::read_to_string(PathBuf::from(&path)))
+        .map_err(|err| format!("We couldn't open this subtitle file: {err}"))?;
+
+    Ok(contents.trim_start_matches('\u{feff}').to_string())
 }
 
 fn validate_options(options: &JobOptions) -> Result<(), String> {
@@ -199,7 +212,7 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
         options.max_words_per_caption as usize,
         &options.script,
     )?;
-    update_job_completed(app, job_id, None, &final_path)?;
+    update_job_completed(app, job_id, None, &final_path, segments.len() as i64)?;
     progress::emit(
         app,
         "done",
@@ -269,6 +282,7 @@ fn update_job_completed(
     id: i64,
     intermediate: Option<&Path>,
     final_path: &Path,
+    segment_count: i64,
 ) -> Result<(), String> {
     let now = Utc::now().to_rfc3339();
     let conn = db::connect(app)?;
@@ -276,12 +290,13 @@ fn update_job_completed(
         "
         UPDATE jobs
         SET status = 'completed', intermediate_srt_path = ?1, output_path = ?2,
-          finished_at = ?3, updated_at = ?3
-        WHERE id = ?4
+          segment_count = ?3, finished_at = ?4, updated_at = ?4
+        WHERE id = ?5
         ",
         params![
             intermediate.map(|path| path.display().to_string()),
             final_path.display().to_string(),
+            segment_count,
             now,
             id,
         ],
@@ -331,12 +346,13 @@ fn row_to_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
         language_code: row.get(5)?,
         language_label: row.get(6)?,
         script: row.get(7)?,
-        max_words_per_caption: row.get(8)?,
-        status: row.get(9)?,
-        error_message: row.get(10)?,
-        started_at: row.get(11)?,
-        finished_at: row.get(12)?,
-        created_at: row.get(13)?,
-        updated_at: row.get(14)?,
+        segment_count: row.get(8)?,
+        max_words_per_caption: row.get(9)?,
+        status: row.get(10)?,
+        error_message: row.get(11)?,
+        started_at: row.get(12)?,
+        finished_at: row.get(13)?,
+        created_at: row.get(14)?,
+        updated_at: row.get(15)?,
     })
 }

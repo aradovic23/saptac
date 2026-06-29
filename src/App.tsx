@@ -22,6 +22,7 @@ type Job = {
   language_code: string;
   language_label: string;
   script: string;
+  segment_count: number | null;
   max_words_per_caption: number;
   status: string;
   error_message: string | null;
@@ -38,9 +39,15 @@ type ProgressEvent = {
 };
 
 type TranscriptEvent = {
+  segment_index: number;
   start_seconds: number;
   end_seconds: number;
   text: string;
+};
+
+type SubtitlePreview = {
+  title: string;
+  contents: string;
 };
 
 const languages = [
@@ -65,7 +72,7 @@ export default function App() {
   const [inputPath, setInputPath] = useState("");
   const [outputDir, setOutputDir] = useState("");
   const [model, setModel] = useState("large-v3-turbo-q8_0");
-  const [languageCode, setLanguageCode] = useState("sr");
+  const [languageCode, setLanguageCode] = useState("hr");
   const [script, setScript] = useState("latin");
   const [maxWords, setMaxWords] = useState(3);
   const [message, setMessage] = useState(
@@ -73,6 +80,7 @@ export default function App() {
   );
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEvent[]>([]);
+  const [subtitlePreview, setSubtitlePreview] = useState<SubtitlePreview | null>(null);
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
 
@@ -86,7 +94,7 @@ export default function App() {
       unlistenProgress = cleanup;
     });
     void listen<TranscriptEvent>("saptac://transcript", (event) => {
-      setTranscript((current) => [...current, event.payload].slice(-30));
+      setTranscript((current) => mergeTranscriptEvent(current, event.payload));
     }).then((cleanup) => {
       unlistenTranscript = cleanup;
     });
@@ -189,6 +197,9 @@ export default function App() {
           max_words_per_caption: maxWords,
         },
       });
+      if (job.output_path) {
+        await revealPath(job.output_path);
+      }
       setMessage(
         `Subtitles are ready: ${job.output_path ?? "Saved successfully."}`,
       );
@@ -208,6 +219,11 @@ export default function App() {
 
   async function openPath(path: string) {
     await invoke("open_path", { path });
+  }
+
+  async function previewSubtitle(path: string) {
+    const contents = await invoke<string>("read_subtitle_file", { path });
+    setSubtitlePreview({ title: fileName(path), contents });
   }
 
   async function revealPath(path: string) {
@@ -238,7 +254,7 @@ export default function App() {
       <header className="topbar">
         <div>
           <h1>Saptac</h1>
-          <p className="eyebrow">vtpnncs cici!</p>
+          <p className="eyebrow">Turn a video into short subtitles.</p>
         </div>
         <p className={`inline-status ${modelReady ? "ready" : "missing"}`}>
           {modelReady
@@ -394,7 +410,19 @@ export default function App() {
         </section>
       ) : null}
 
-      <details className="history-panel">
+      {subtitlePreview ? (
+        <section className="preview-panel">
+          <div className="section-heading">
+            <h2>{subtitlePreview.title}</h2>
+            <button type="button" onClick={() => setSubtitlePreview(null)}>
+              Close
+            </button>
+          </div>
+          <pre className="subtitle-preview">{subtitlePreview.contents}</pre>
+        </section>
+      ) : null}
+
+      <details className="history-panel" open>
         <summary>Previous subtitle jobs</summary>
         <div className="history-header">
           <span>
@@ -415,9 +443,7 @@ export default function App() {
               <div>
                 <strong>{fileName(job.input_path)}</strong>
                 <p>
-                  {job.language_label} /{" "}
-                  {job.script === "latin" ? "Latin" : "Keep original"} /{" "}
-                  {friendlyModelName(job.model)}
+                  {job.language_label} / {friendlyModelName(job.model)} / {job.segment_count ?? 0} subtitle lines
                 </p>
                 {job.error_message ? (
                   <p className="error">{job.error_message}</p>
@@ -428,14 +454,16 @@ export default function App() {
                 {job.output_path ? (
                   <button
                     type="button"
-                    onClick={() => void openPath(job.output_path!)}
+                    className="job-action-primary"
+                    onClick={() => void previewSubtitle(job.output_path!)}
                   >
-                    Open
+                    Preview
                   </button>
                 ) : null}
                 {job.output_path ? (
                   <button
                     type="button"
+                    className="job-action-secondary"
                     onClick={() => void revealPath(job.output_path!)}
                   >
                     Reveal
@@ -468,6 +496,25 @@ function formatTime(seconds: number) {
   const minutes = Math.floor(safeSeconds / 60);
   const remainingSeconds = safeSeconds % 60;
   return `${minutes}:${remainingSeconds.toString().padStart(2, "0")}`;
+}
+
+function mergeTranscriptEvent(
+  current: TranscriptEvent[],
+  next: TranscriptEvent,
+) {
+  const normalizedText = next.text.trim();
+  const nextEvent = { ...next, text: normalizedText };
+  const existingIndex = current.findIndex(
+    (item) => item.segment_index === next.segment_index,
+  );
+
+  if (existingIndex >= 0) {
+    const updated = [...current];
+    updated[existingIndex] = nextEvent;
+    return updated.slice(-30);
+  }
+
+  return [...current, nextEvent].slice(-30);
 }
 
 function ProgressBar({ progress }: { progress: ProgressEvent }) {
