@@ -37,6 +37,12 @@ type ProgressEvent = {
   percent: number | null;
 };
 
+type TranscriptEvent = {
+  start_seconds: number;
+  end_seconds: number;
+  text: string;
+};
+
 const languages = [
   { code: 'sr', label: 'Serbian' },
   { code: 'hr', label: 'Croatian' },
@@ -58,21 +64,29 @@ export default function App() {
   const [maxWords, setMaxWords] = useState(3);
   const [message, setMessage] = useState('Checking models...');
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
+  const [transcript, setTranscript] = useState<TranscriptEvent[]>([]);
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenProgress: (() => void) | undefined;
+    let unlistenTranscript: (() => void) | undefined;
     void listen<ProgressEvent>('saptac://progress', (event) => {
       setProgress(event.payload);
       setMessage(event.payload.message);
     }).then((cleanup) => {
-      unlisten = cleanup;
+      unlistenProgress = cleanup;
+    });
+    void listen<TranscriptEvent>('saptac://transcript', (event) => {
+      setTranscript((current) => [...current, event.payload].slice(-30));
+    }).then((cleanup) => {
+      unlistenTranscript = cleanup;
     });
     void refresh();
 
     return () => {
-      unlisten?.();
+      unlistenProgress?.();
+      unlistenTranscript?.();
     };
   }, []);
 
@@ -132,6 +146,7 @@ export default function App() {
     event.preventDefault();
     const language = languages.find((item) => item.code === languageCode) ?? languages[0];
     setBusy(true);
+    setTranscript([]);
     setProgress({ phase: 'job', message: 'Starting transcription...', percent: 0 });
     setMessage('Transcribing. This can take a while...');
     try {
@@ -171,75 +186,89 @@ export default function App() {
 
   const modelReady = engine?.downloaded_models.includes(model) ?? false;
   const engineReady = engine?.install_status === 'ready' && modelReady;
+  const canCreate = engineReady && !busy && Boolean(inputPath) && Boolean(outputDir);
+  const primaryActionLabel = modelReady ? (busy ? 'Working...' : 'Create subtitles') : (busy ? 'Downloading...' : `Download ${friendlyModelName(model)}`);
+
+  async function handlePrimaryAction() {
+    if (modelReady) {
+      const fakeEvent = { preventDefault() {} } as FormEvent;
+      await submit(fakeEvent);
+      return;
+    }
+    await installEngine();
+  }
 
   return (
     <main className="shell">
-      <section className="hero">
+      <header className="topbar">
         <div>
-          <p className="eyebrow">macOS subtitle transcriber</p>
+          <p className="eyebrow">Subtitle helper for Mac</p>
           <h1>Saptac</h1>
-          <p className="lede">Create short Serbian Latin SRT captions from video or audio files.</p>
         </div>
-        <div className={`status ${modelReady ? 'ready' : 'missing'}`}>
-          <span>{modelReady ? 'Model ready' : 'Model not downloaded'}</span>
-          <small>{modelReady ? model : 'Download the selected model first'}</small>
-        </div>
-      </section>
+        <p className={`inline-status ${modelReady ? 'ready' : 'missing'}`}>
+          {modelReady ? `${friendlyModelName(model)} is ready` : `${friendlyModelName(model)} needs a one-time download`}
+        </p>
+      </header>
 
-      <form className="card form" onSubmit={submit}>
-        <div className="field wide">
-          <label>Input video or audio</label>
-          <div className="picker-row">
-            <input readOnly value={inputPath} placeholder="Choose an MP4, MOV, MP3, WAV..." />
-            <button type="button" onClick={chooseInput}>Choose</button>
+      <form className="card task-panel" onSubmit={submit}>
+        <div className="task-grid">
+          <div className="field task-file">
+            <label>Media file</label>
+            <div className="picker-row">
+              <input readOnly value={inputPath} placeholder="Select an MP4, MOV, MP3, WAV..." />
+              <button type="button" onClick={chooseInput}>Select file</button>
+            </div>
+          </div>
+
+          <div className="field task-output">
+            <label>Save subtitles to</label>
+            <div className="picker-row">
+              <input readOnly value={outputDir} placeholder="Choose the output folder" />
+              <button type="button" onClick={chooseOutputDir}>Select folder</button>
+            </div>
+          </div>
+
+          <div className="field task-model">
+            <label>Model</label>
+            <select value={model} onChange={(event) => setModel(event.target.value)}>
+              {models.map((item) => <option key={item} value={item}>{friendlyModelName(item)}{engine?.downloaded_models.includes(item) ? ' · downloaded' : ''}</option>)}
+            </select>
+            <small className="field-note">{modelReady ? 'Ready to use.' : 'Download this model once before creating subtitles.'}</small>
+          </div>
+
+          <div className="field task-action">
+            <label>Next step</label>
+            <button className="primary action-button" type={modelReady ? 'submit' : 'button'} disabled={busy || (modelReady && (!inputPath || !outputDir))} onClick={modelReady ? undefined : () => void handlePrimaryAction()}>
+              {primaryActionLabel}
+            </button>
+            <small className="field-note">{modelReady ? 'File selected? Create subtitles.' : 'Download the selected model, then run.'}</small>
           </div>
         </div>
 
-        <div className="field wide">
-          <label>Output folder</label>
-          <div className="picker-row">
-            <input readOnly value={outputDir} placeholder="Choose where the SRT should be saved" />
-            <button type="button" onClick={chooseOutputDir}>Choose</button>
+        <details className="advanced" open>
+          <summary>Options</summary>
+          <div className="advanced-grid">
+            <div className="field">
+              <label>Language</label>
+              <select value={languageCode} onChange={(event) => setLanguageCode(event.target.value)}>
+                {languages.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Script</label>
+              <select value={script} onChange={(event) => setScript(event.target.value)}>
+                <option value="latin">Latin</option>
+                <option value="auto">Keep original</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Words per caption</label>
+              <input type="number" min={1} max={8} value={maxWords} onChange={(event) => setMaxWords(Number(event.target.value))} />
+            </div>
           </div>
-        </div>
-
-        <div className="field">
-          <label>Model</label>
-          <select value={model} onChange={(event) => setModel(event.target.value)}>
-            {models.map((item) => <option key={item} value={item}>{item}{engine?.downloaded_models.includes(item) ? ' (downloaded)' : ''}</option>)}
-          </select>
-        </div>
-
-        <div className="field model-action">
-          <label>Model file</label>
-          <button type="button" disabled={busy || modelReady} onClick={installEngine}>
-            {modelReady ? 'Downloaded' : busy ? 'Downloading...' : 'Download selected'}
-          </button>
-        </div>
-
-        <div className="field">
-          <label>Language</label>
-          <select value={languageCode} onChange={(event) => setLanguageCode(event.target.value)}>
-            {languages.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
-          </select>
-        </div>
-
-        <div className="field">
-          <label>Script</label>
-          <select value={script} onChange={(event) => setScript(event.target.value)}>
-            <option value="latin">Latin</option>
-            <option value="auto">Auto</option>
-          </select>
-        </div>
-
-        <div className="field">
-          <label>Max words</label>
-          <input type="number" min={1} max={8} value={maxWords} onChange={(event) => setMaxWords(Number(event.target.value))} />
-        </div>
-
-        <button className="primary submit" type="submit" disabled={!engineReady || busy || !inputPath || !outputDir}>
-          {busy ? 'Working...' : 'Create SRT'}
-        </button>
+        </details>
       </form>
 
       <section className="message" aria-live="polite">
@@ -247,7 +276,24 @@ export default function App() {
         {progress ? <ProgressBar progress={progress} /> : null}
       </section>
 
-      <section className="card history">
+      {transcript.length > 0 ? (
+        <section className="transcript">
+          <div className="section-heading">
+            <h2>Transcript preview</h2>
+            <span>{transcript.length} recent segments</span>
+          </div>
+          <div className="transcript-list">
+            {transcript.map((segment, index) => (
+              <div className="transcript-row" key={`${segment.start_seconds}-${index}`}>
+                <time>{formatTime(segment.start_seconds)}</time>
+                <p>{segment.text}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <section className="history">
         <div className="section-heading">
           <h2>Recent jobs</h2>
           <button type="button" onClick={() => void refresh()}>Refresh</button>
@@ -276,6 +322,22 @@ export default function App() {
 
 function fileName(path: string) {
   return path.split('/').pop() || path;
+}
+
+function friendlyModelName(model: string) {
+  return model
+    .replace('large-v3-turbo-q8_0', 'Large v3 Turbo Q8')
+    .replace('large-v3-turbo', 'Large v3 Turbo')
+    .replace('large-v3', 'Large v3')
+    .replace('medium', 'Medium')
+    .replace('small', 'Small');
+}
+
+function formatTime(seconds: number) {
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainingSeconds = safeSeconds % 60;
+  return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
 }
 
 function ProgressBar({ progress }: { progress: ProgressEvent }) {

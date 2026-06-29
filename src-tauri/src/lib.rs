@@ -4,6 +4,7 @@ mod models;
 mod paths;
 mod progress;
 mod srt;
+mod transcriber;
 
 use jobs::{Job, JobOptions};
 use models::EngineState;

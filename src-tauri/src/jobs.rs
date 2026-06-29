@@ -2,9 +2,9 @@ use crate::db;
 use crate::models;
 use crate::progress;
 use crate::srt;
+use crate::transcriber;
 use chrono::Utc;
 use rusqlite::params;
-use scribble::{Opts, OutputType, Scribble};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -172,11 +172,7 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
 
     progress::emit(app, "job", "Loading Whisper model...", Some(5.0));
     let whisper_model_path = models::whisper_model_path(app, &options.model)?;
-    let vad_model_path = models::vad_model_path(app)?;
     let whisper_model_path = whisper_model_path.display().to_string();
-    let vad_model_path = vad_model_path.display().to_string();
-    let scribble = Scribble::new([whisper_model_path.as_str()], vad_model_path.as_str())
-        .map_err(|err| format!("Could not initialize Scribble: {err}"))?;
     progress::emit(app, "prepare", "Preparing audio for transcription...", None);
     let transcription_input = prepare_audio_input(app, job_id, &input_path)?;
     progress::emit(
@@ -185,28 +181,17 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
         "Transcribing audio. This can take a while...",
         None,
     );
-    let input = fs::File::open(&transcription_input)
-        .map_err(|err| format!("Could not open input file {}: {err}", input_path.display()))?;
-    let mut transcription_json = Vec::new();
-    let opts = Opts {
-        model_key: None,
-        enable_translate_to_english: false,
-        enable_voice_activity_detection: false,
-        language: (options.language_code != "auto").then(|| options.language_code.clone()),
-        output_type: OutputType::Json,
-        incremental_min_window_seconds: 1,
-    };
-
-    let transcribe_result = scribble
-        .transcribe(input, &mut transcription_json, &opts)
-        .map_err(|err| format!("Transcription failed: {err}"));
+    let transcribe_result = transcriber::transcribe_wav(
+        app,
+        &transcription_input,
+        &PathBuf::from(&whisper_model_path),
+        &options.language_code,
+    );
     cleanup_temp_audio(&transcription_input, &input_path);
-    transcribe_result?;
+    let segments = transcribe_result?;
 
     progress::emit(app, "split", "Creating short SRT captions...", Some(90.0));
     update_job_status(app, job_id, "splitting", None, None)?;
-    let segments = serde_json::from_slice::<Vec<srt::Segment>>(&transcription_json)
-        .map_err(|err| format!("Could not parse Scribble output: {err}"))?;
     let final_path = split_output_path(&input_path, &output_dir)?;
     srt::write_split_srt_from_segments(
         &segments,

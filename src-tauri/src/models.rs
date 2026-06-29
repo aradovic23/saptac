@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 const DEFAULT_WHISPER_MODEL: &str = "large-v3-turbo-q8_0";
-const DEFAULT_VAD_MODEL: &str = "silero-v6.2.0";
 
 #[derive(Clone, Copy)]
 pub struct ModelSpec {
@@ -55,13 +54,6 @@ const WHISPER_MODELS: &[ModelSpec] = &[
     },
 ];
 
-const VAD_MODELS: &[ModelSpec] = &[ModelSpec {
-    kind: "vad",
-    name: DEFAULT_VAD_MODEL,
-    filename: "ggml-silero-v6.2.0.bin",
-    url: "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin",
-}];
-
 #[derive(Debug, Serialize)]
 pub struct EngineState {
     pub install_status: String,
@@ -75,9 +67,8 @@ pub struct EngineState {
 
 pub fn check_engine(app: &AppHandle) -> Result<EngineState, String> {
     let paths = AppPaths::new(app)?;
-    let vad = model_path(&paths, DEFAULT_VAD_MODEL)?;
     let downloaded_models = downloaded_whisper_models(&paths);
-    let ready = !downloaded_models.is_empty() && vad.exists();
+    let ready = !downloaded_models.is_empty();
     let first_model_path = downloaded_models
         .first()
         .and_then(|name| model_path(&paths, name).ok())
@@ -85,9 +76,9 @@ pub fn check_engine(app: &AppHandle) -> Result<EngineState, String> {
     let state = EngineState {
         install_status: if ready { "ready" } else { "not_installed" }.to_string(),
         whisper_path: first_model_path.map(|path| path.display().to_string()),
-        vad_path: vad.exists().then(|| vad.display().to_string()),
+        vad_path: None,
         downloaded_models,
-        installed_version: ready.then(|| "scribble".to_string()),
+        installed_version: ready.then(|| "whisper-rs".to_string()),
         error_message: if ready {
             None
         } else {
@@ -110,10 +101,7 @@ pub fn install_engine(app: &AppHandle, model_name: Option<String>) -> Result<Eng
 
     let selected_model = model_name.unwrap_or_else(|| DEFAULT_WHISPER_MODEL.to_string());
 
-    for spec in [
-        lookup_model(&selected_model)?,
-        lookup_model(DEFAULT_VAD_MODEL)?,
-    ] {
+    for spec in [lookup_model(&selected_model)?] {
         let destination = paths.models_dir.join(spec.filename);
         if !destination.exists() {
             if let Err(err) = download_to_path(app, &client, spec, &destination) {
@@ -155,16 +143,6 @@ pub fn whisper_model_path(app: &AppHandle, model_name: &str) -> Result<PathBuf, 
     }
 }
 
-pub fn vad_model_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let paths = AppPaths::new(app)?;
-    let path = model_path(&paths, DEFAULT_VAD_MODEL)?;
-    if path.exists() {
-        Ok(path)
-    } else {
-        Err("VAD model is missing. Download models from the setup card first.".to_string())
-    }
-}
-
 fn model_path(paths: &AppPaths, name: &str) -> Result<PathBuf, String> {
     Ok(paths.models_dir.join(lookup_model(name)?.filename))
 }
@@ -172,7 +150,6 @@ fn model_path(paths: &AppPaths, name: &str) -> Result<PathBuf, String> {
 fn lookup_model(name: &str) -> Result<&'static ModelSpec, String> {
     WHISPER_MODELS
         .iter()
-        .chain(VAD_MODELS.iter())
         .find(|model| model.name == name)
         .ok_or_else(|| format!("Unknown model '{name}'"))
 }
