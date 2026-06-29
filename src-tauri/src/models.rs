@@ -82,7 +82,7 @@ pub fn check_engine(app: &AppHandle) -> Result<EngineState, String> {
         error_message: if ready {
             None
         } else {
-            Some("Download a transcription model before creating subtitles.".to_string())
+            Some("Download a speech model before creating subtitles.".to_string())
         },
         last_checked_at: Utc::now().to_rfc3339(),
     };
@@ -92,7 +92,7 @@ pub fn check_engine(app: &AppHandle) -> Result<EngineState, String> {
 
 pub fn install_engine(app: &AppHandle, model_name: Option<String>) -> Result<EngineState, String> {
     save_install_status(app, "installing", None)?;
-    progress::emit(app, "setup", "Preparing model download...", Some(0.0));
+    progress::emit(app, "download", "Getting the download ready...", Some(0.0));
     let paths = AppPaths::new(app)?;
     let client = Client::builder()
         .user_agent("saptac-model-downloader")
@@ -112,14 +112,14 @@ pub fn install_engine(app: &AppHandle, model_name: Option<String>) -> Result<Eng
             progress::emit(
                 app,
                 "download",
-                format!("{} already downloaded", spec.filename),
+                format!("{} is already on this Mac.", spec.filename),
                 Some(100.0),
             );
         }
         save_model_state(app, spec, &destination, "ready", None)?;
     }
 
-    progress::emit(app, "setup", "Models are ready.", Some(100.0));
+    progress::emit(app, "download", "Your model is ready to use.", Some(100.0));
     check_engine(app)
 }
 
@@ -138,7 +138,8 @@ pub fn whisper_model_path(app: &AppHandle, model_name: &str) -> Result<PathBuf, 
         Ok(path)
     } else {
         Err(format!(
-            "Model '{model_name}' is missing. Download models from the setup card first."
+            "{} is not downloaded yet. Download it first, then try again.",
+            model_name
         ))
     }
 }
@@ -165,14 +166,14 @@ fn download_to_path(
         let mut response = client
             .get(spec.url)
             .send()
-            .map_err(|err| format!("Model download request failed: {err}"))?
+            .map_err(|err| format!("We couldn't start the model download: {err}"))?
             .error_for_status()
-            .map_err(|err| format!("Model download failed: {err}"))?;
+            .map_err(|err| format!("We couldn't download the model: {err}"))?;
         let total = response.content_length();
         progress::emit(
             app,
             "download",
-            format!("Downloading {}", spec.filename),
+            format!("Downloading {}...", spec.filename),
             Some(0.0),
         );
         let mut file = fs::File::create(&tmp_path)
@@ -203,14 +204,14 @@ fn download_to_path(
                     last_emitted_percent = percent;
                 }
             } else if downloaded % (8 * 1024 * 1024) < read as u64 {
-                progress::emit(
-                    app,
-                    "download",
-                    format!(
-                        "Downloading {} ({} MB)",
-                        spec.filename,
-                        downloaded / 1_048_576
-                    ),
+                    progress::emit(
+                        app,
+                        "download",
+                        format!(
+                            "Downloading {} ({} MB so far)",
+                            spec.filename,
+                            downloaded / 1_048_576
+                        ),
                     None,
                 );
             }
@@ -222,7 +223,7 @@ fn download_to_path(
         progress::emit(
             app,
             "download",
-            format!("Downloaded {}", spec.filename),
+            format!("{} is ready.", spec.filename),
             Some(100.0),
         );
         Ok(())

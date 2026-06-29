@@ -42,23 +42,23 @@ button:disabled {
 }
 
 .shell {
-  width: min(920px, calc(100vw - 40px));
+  width: min(760px, calc(100vw - 32px));
   margin: 0 auto;
-  padding: 28px 0 40px;
+  padding: 28px 0 44px;
 }
 
 .topbar {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 1.5rem;
-  margin-bottom: 18px;
+  gap: 1rem;
+  margin-bottom: 20px;
 }
 
 .eyebrow {
-  margin: 0 0 0.25rem;
+  margin: 0.2rem 0 0;
   color: #6f675b;
-  font-size: 0.88rem;
+  font-size: 0.92rem;
 }
 
 h1,
@@ -69,20 +69,20 @@ p {
 
 h1 {
   margin-bottom: 0;
-  font-size: 1.9rem;
+  font-size: 1.8rem;
   line-height: 1.05;
   letter-spacing: -0.03em;
 }
 
 h2 {
-  margin-bottom: 0.5rem;
-  font-size: 0.98rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.96rem;
 }
 
 .inline-status {
   margin: 0;
   color: #5d6670;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
 }
 
 .inline-status.ready {
@@ -101,26 +101,20 @@ h2 {
 }
 
 .task-panel {
-  margin-bottom: 14px;
+  display: grid;
+  gap: 1rem;
 }
 
 .task-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.9rem;
-  align-items: start;
 }
 
 .field {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 0.35rem;
-}
-
-.task-file,
-.task-output {
-  grid-column: span 2;
+  gap: 0.4rem;
 }
 
 label {
@@ -152,6 +146,39 @@ select:focus {
   gap: 0.5rem;
 }
 
+.run-panel {
+  display: grid;
+  gap: 0.9rem;
+  padding-top: 0.15rem;
+}
+
+.model-state {
+  display: grid;
+  gap: 0.18rem;
+  padding: 0.78rem 0.9rem;
+  border-radius: 10px;
+  background: #f4f0e8;
+}
+
+.model-state span {
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.model-state p {
+  margin: 0;
+  color: #68717b;
+  font-size: 0.84rem;
+}
+
+.model-state.ready {
+  background: #eef4ed;
+}
+
+.model-state.missing {
+  background: #f6eee2;
+}
+
 .field-note {
   color: #6c7480;
   font-size: 0.82rem;
@@ -169,16 +196,16 @@ select:focus {
 }
 
 .action-button {
-  min-height: 42px;
+  min-height: 44px;
 }
 
 .advanced {
-  margin-top: 0.9rem;
   border-top: 1px solid #ece7dd;
-  padding-top: 0.8rem;
+  padding-top: 0.9rem;
 }
 
-.advanced summary {
+.advanced summary,
+.history-panel summary {
   cursor: pointer;
   color: #46515d;
   font-size: 0.88rem;
@@ -189,15 +216,14 @@ select:focus {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.9rem;
-  margin-top: 0.7rem;
+  margin-top: 0.8rem;
 }
 
 .message {
-  margin: 14px 0;
   border: 1px solid #d8d1c6;
   border-radius: 10px;
   padding: 0.85rem;
-  background: #fffdf8;
+  background: #faf8f3;
   color: #38434f;
 }
 
@@ -245,6 +271,10 @@ select:focus {
   }
 }
 
+.transcript {
+  margin-top: 18px;
+}
+
 .section-heading {
   display: flex;
   align-items: center;
@@ -253,14 +283,10 @@ select:focus {
   margin-bottom: 0.45rem;
 }
 
-.section-heading span {
+.section-heading span,
+.history-header span {
   color: #68717b;
   font-size: 0.86rem;
-}
-
-.transcript,
-.history {
-  margin-top: 16px;
 }
 
 .transcript-list {
@@ -286,6 +312,20 @@ select:focus {
 .transcript-row p {
   margin: 0;
   color: #1f2933;
+}
+
+.history-panel {
+  margin-top: 22px;
+  border-top: 1px solid #e7e1d7;
+  padding-top: 14px;
+}
+
+.history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0.75rem 0 0.55rem;
 }
 
 .empty {
@@ -366,18 +406,13 @@ select:focus {
     align-items: flex-start;
   }
 
-  .task-grid,
   .advanced-grid,
   .job {
     grid-template-columns: 1fr;
   }
 
-  .task-file,
-  .task-output {
-    grid-column: auto;
-  }
-
-  .picker-row {
+  .picker-row,
+  .history-header {
     grid-template-columns: 1fr;
   }
 }

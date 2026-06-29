@@ -22,28 +22,28 @@ pub fn transcribe_wav(
 ) -> Result<Vec<srt::Segment>, String> {
     let samples = read_wav_samples(wav_path)?;
     if samples.is_empty() {
-        return Err("Prepared audio file did not contain samples".to_string());
+        return Err("The prepared audio file was empty.".to_string());
     }
 
     let model_path = model_path
         .to_str()
-        .ok_or_else(|| format!("Model path is not valid UTF-8: {}", model_path.display()))?;
+        .ok_or_else(|| format!("This model path could not be read: {}", model_path.display()))?;
     let ctx = WhisperContext::new_with_params(model_path, WhisperContextParameters::default())
-        .map_err(|err| format!("Could not load Whisper model: {err}"))?;
+        .map_err(|err| format!("We couldn't load the speech model: {err}"))?;
     let mut state = ctx
         .create_state()
-        .map_err(|err| format!("Could not create Whisper state: {err}"))?;
+        .map_err(|err| format!("We couldn't start transcription: {err}"))?;
     let params = build_params(app, language_code);
 
     state
         .full(params, &samples)
-        .map_err(|err| format!("Transcription failed: {err}"))?;
+        .map_err(|err| format!("We couldn't finish transcription: {err}"))?;
 
     let mut segments = Vec::new();
     for segment in state.as_iter() {
         let text = segment
             .to_str_lossy()
-            .map_err(|err| format!("Could not read segment text: {err}"))?
+            .map_err(|err| format!("We couldn't read part of the transcript: {err}"))?
             .trim()
             .to_string();
         if text.is_empty() {
@@ -61,7 +61,7 @@ pub fn transcribe_wav(
     }
 
     if segments.is_empty() {
-        Err("Whisper produced no transcript segments".to_string())
+        Err("No speech was turned into subtitles.".to_string())
     } else {
         Ok(segments)
     }
@@ -92,7 +92,7 @@ fn build_params<'a>(app: &AppHandle, language_code: &'a str) -> FullParams<'a, '
         progress::emit(
             &progress_app,
             "transcribe",
-            format!("Transcribing audio ({percent}%)"),
+            format!("Turning speech into text ({percent}%)"),
             Some(percent as f32),
         );
     });
@@ -146,12 +146,12 @@ fn best_effort_tokens(segment: &whisper_rs::WhisperSegment<'_>) -> Vec<srt::Toke
 
 fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
     let mut reader = hound::WavReader::open(path)
-        .map_err(|err| format!("Could not open prepared WAV {}: {err}", path.display()))?;
+        .map_err(|err| format!("We couldn't open the prepared audio file {}: {err}", path.display()))?;
     let spec = reader.spec();
 
     if spec.channels != 1 || spec.sample_rate != 16_000 {
         return Err(format!(
-            "Prepared WAV has unexpected format: {} channels at {} Hz",
+            "The prepared audio has the wrong format: {} channels at {} Hz",
             spec.channels, spec.sample_rate
         ));
     }
@@ -163,7 +163,7 @@ fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
                 .map(|sample| {
                     sample
                         .map(|value| value as f32 / i16::MAX as f32)
-                        .map_err(|err| format!("Could not read WAV sample: {err}"))
+                        .map_err(|err| format!("We couldn't read the prepared audio: {err}"))
                 })
                 .collect(),
             24 | 32 => reader
@@ -171,14 +171,14 @@ fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
                 .map(|sample| {
                     sample
                         .map(|value| value as f32 / i32::MAX as f32)
-                        .map_err(|err| format!("Could not read WAV sample: {err}"))
+                        .map_err(|err| format!("We couldn't read the prepared audio: {err}"))
                 })
                 .collect(),
-            bits => Err(format!("Unsupported WAV bit depth: {bits}")),
+            bits => Err(format!("This audio bit depth is not supported: {bits}")),
         },
         hound::SampleFormat::Float => reader
             .samples::<f32>()
-            .map(|sample| sample.map_err(|err| format!("Could not read WAV sample: {err}")))
+            .map(|sample| sample.map_err(|err| format!("We couldn't read the prepared audio: {err}")))
             .collect(),
     }
 }

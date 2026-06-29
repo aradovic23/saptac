@@ -1,7 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { open } from '@tauri-apps/plugin-dialog';
-import { FormEvent, useEffect, useState, useTransition } from 'react';
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { FormEvent, useEffect, useState, useTransition } from "react";
 
 type EngineState = {
   whisper_path: string | null;
@@ -44,25 +44,33 @@ type TranscriptEvent = {
 };
 
 const languages = [
-  { code: 'sr', label: 'Serbian' },
-  { code: 'hr', label: 'Croatian' },
-  { code: 'bs', label: 'Bosnian' },
-  { code: 'en', label: 'English' },
-  { code: 'auto', label: 'Auto detect' },
+  { code: "sr", label: "Serbian" },
+  { code: "hr", label: "Croatian" },
+  { code: "bs", label: "Bosnian" },
+  { code: "en", label: "English" },
+  { code: "auto", label: "Auto detect" },
 ];
 
-const models = ['large-v3-turbo-q8_0', 'large-v3-turbo', 'large-v3', 'medium', 'small'];
+const models = [
+  "large-v3-turbo-q8_0",
+  "large-v3-turbo",
+  "large-v3",
+  "medium",
+  "small",
+];
 
 export default function App() {
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [inputPath, setInputPath] = useState('');
-  const [outputDir, setOutputDir] = useState('');
-  const [model, setModel] = useState('large-v3-turbo-q8_0');
-  const [languageCode, setLanguageCode] = useState('sr');
-  const [script, setScript] = useState('latin');
+  const [inputPath, setInputPath] = useState("");
+  const [outputDir, setOutputDir] = useState("");
+  const [model, setModel] = useState("large-v3-turbo-q8_0");
+  const [languageCode, setLanguageCode] = useState("sr");
+  const [script, setScript] = useState("latin");
   const [maxWords, setMaxWords] = useState(3);
-  const [message, setMessage] = useState('Checking models...');
+  const [message, setMessage] = useState(
+    "Checking what is ready on this Mac...",
+  );
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEvent[]>([]);
   const [isPending, startTransition] = useTransition();
@@ -71,13 +79,13 @@ export default function App() {
   useEffect(() => {
     let unlistenProgress: (() => void) | undefined;
     let unlistenTranscript: (() => void) | undefined;
-    void listen<ProgressEvent>('saptac://progress', (event) => {
+    void listen<ProgressEvent>("saptac://progress", (event) => {
       setProgress(event.payload);
       setMessage(event.payload.message);
     }).then((cleanup) => {
       unlistenProgress = cleanup;
     });
-    void listen<TranscriptEvent>('saptac://transcript', (event) => {
+    void listen<TranscriptEvent>("saptac://transcript", (event) => {
       setTranscript((current) => [...current, event.payload].slice(-30));
     }).then((cleanup) => {
       unlistenTranscript = cleanup;
@@ -92,23 +100,38 @@ export default function App() {
 
   async function refresh() {
     const [engineState, history] = await Promise.all([
-      invoke<EngineState>('check_engine'),
-      invoke<Job[]>('list_jobs'),
+      invoke<EngineState>("check_engine"),
+      invoke<Job[]>("list_jobs"),
     ]);
     setEngine(engineState);
     setJobs(history);
-    setMessage(engineState.install_status === 'ready' ? 'Ready.' : 'Download a model to begin.');
+    setMessage(
+      engineState.install_status === "ready"
+        ? "Ready to go."
+        : "Download a model to get started.",
+    );
   }
 
   async function installEngine() {
     setBusy(true);
-    setProgress({ phase: 'setup', message: `Starting ${model} download...`, percent: 0 });
-    setMessage(`Downloading ${model}. This can take several minutes...`);
+    const modelLabel = friendlyModelName(model);
+    setProgress({
+      phase: "download",
+      message: `Downloading ${modelLabel}...`,
+      percent: 0,
+    });
+    setMessage(`${modelLabel} is downloading. This can take a few minutes.`);
     try {
-      const engineState = await invoke<EngineState>('install_engine', { modelName: model });
+      const engineState = await invoke<EngineState>("install_engine", {
+        modelName: model,
+      });
       setEngine(engineState);
-      setProgress({ phase: 'setup', message: `${model} is ready.`, percent: 100 });
-      setMessage(`${model} downloaded.`);
+      setProgress({
+        phase: "download",
+        message: `${modelLabel} is ready to use.`,
+        percent: 100,
+      });
+      setMessage(`${modelLabel} is ready to use.`);
     } catch (error) {
       setMessage(String(error));
     } finally {
@@ -122,35 +145,40 @@ export default function App() {
       directory: false,
       filters: [
         {
-          name: 'Media',
-          extensions: ['mp4', 'mov', 'm4v', 'mp3', 'm4a', 'wav', 'aac', 'flac'],
+          name: "Media",
+          extensions: ["mp4", "mov", "m4v", "mp3", "m4a", "wav", "aac", "flac"],
         },
       ],
     });
-    if (typeof selected === 'string') {
+    if (typeof selected === "string") {
       setInputPath(selected);
       if (!outputDir) {
-        setOutputDir(selected.slice(0, selected.lastIndexOf('/')));
+        setOutputDir(selected.slice(0, selected.lastIndexOf("/")));
       }
     }
   }
 
   async function chooseOutputDir() {
     const selected = await open({ multiple: false, directory: true });
-    if (typeof selected === 'string') {
+    if (typeof selected === "string") {
       setOutputDir(selected);
     }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const language = languages.find((item) => item.code === languageCode) ?? languages[0];
+    const language =
+      languages.find((item) => item.code === languageCode) ?? languages[0];
     setBusy(true);
     setTranscript([]);
-    setProgress({ phase: 'job', message: 'Starting transcription...', percent: 0 });
-    setMessage('Transcribing. This can take a while...');
+    setProgress({
+      phase: "preparing",
+      message: "Getting everything ready...",
+      percent: 0,
+    });
+    setMessage("Getting your file ready...");
     try {
-      const job = await invoke<Job>('start_transcode', {
+      const job = await invoke<Job>("start_transcode", {
         options: {
           input_path: inputPath,
           output_dir: outputDir,
@@ -161,7 +189,9 @@ export default function App() {
           max_words_per_caption: maxWords,
         },
       });
-      setMessage(`Done: ${job.output_path ?? 'SRT created'}`);
+      setMessage(
+        `Subtitles are ready: ${job.output_path ?? "Saved successfully."}`,
+      );
       startTransition(() => {
         void refresh();
       });
@@ -177,17 +207,22 @@ export default function App() {
   }
 
   async function openPath(path: string) {
-    await invoke('open_path', { path });
+    await invoke("open_path", { path });
   }
 
   async function revealPath(path: string) {
-    await invoke('reveal_path', { path });
+    await invoke("reveal_path", { path });
   }
 
   const modelReady = engine?.downloaded_models.includes(model) ?? false;
-  const engineReady = engine?.install_status === 'ready' && modelReady;
-  const canCreate = engineReady && !busy && Boolean(inputPath) && Boolean(outputDir);
-  const primaryActionLabel = modelReady ? (busy ? 'Working...' : 'Create subtitles') : (busy ? 'Downloading...' : `Download ${friendlyModelName(model)}`);
+  const engineReady = engine?.install_status === "ready" && modelReady;
+  const primaryActionLabel = modelReady
+    ? busy
+      ? "Working..."
+      : "Create subtitles"
+    : busy
+      ? "Downloading..."
+      : `Download ${friendlyModelName(model)}`;
 
   async function handlePrimaryAction() {
     if (modelReady) {
@@ -202,89 +237,155 @@ export default function App() {
     <main className="shell">
       <header className="topbar">
         <div>
-          <p className="eyebrow">Subtitle helper for Mac</p>
           <h1>Saptac</h1>
+          <p className="eyebrow">vtpnncs cici!</p>
         </div>
-        <p className={`inline-status ${modelReady ? 'ready' : 'missing'}`}>
-          {modelReady ? `${friendlyModelName(model)} is ready` : `${friendlyModelName(model)} needs a one-time download`}
+        <p className={`inline-status ${modelReady ? "ready" : "missing"}`}>
+          {modelReady
+            ? `${friendlyModelName(model)} is ready`
+            : `${friendlyModelName(model)} still needs a one-time download`}
         </p>
       </header>
 
       <form className="card task-panel" onSubmit={submit}>
         <div className="task-grid">
-          <div className="field task-file">
-            <label>Media file</label>
-            <div className="picker-row">
-              <input readOnly value={inputPath} placeholder="Select an MP4, MOV, MP3, WAV..." />
-              <button type="button" onClick={chooseInput}>Select file</button>
+          <div className="primary-stack">
+            <div className="field task-file">
+              <label>Choose a video or audio file</label>
+              <div className="picker-row">
+                <input
+                  readOnly
+                  value={inputPath}
+                  placeholder="Select an MP4, MOV, MP3, WAV..."
+                />
+                <button type="button" onClick={chooseInput}>
+                  Select file
+                </button>
+              </div>
+            </div>
+
+            <div className="field task-output">
+              <label>Save subtitles here</label>
+              <div className="picker-row">
+                <input
+                  readOnly
+                  value={outputDir}
+                  placeholder="Choose the output folder"
+                />
+                <button type="button" onClick={chooseOutputDir}>
+                  Select folder
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="field task-output">
-            <label>Save subtitles to</label>
-            <div className="picker-row">
-              <input readOnly value={outputDir} placeholder="Choose the output folder" />
-              <button type="button" onClick={chooseOutputDir}>Select folder</button>
+          <aside className="run-panel">
+            <div className="field task-model">
+              <label>Speech model</label>
+              <select
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+              >
+                {models.map((item) => (
+                  <option key={item} value={item}>
+                    {friendlyModelName(item)}
+                    {engine?.downloaded_models.includes(item)
+                      ? " · downloaded"
+                      : ""}
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
 
-          <div className="field task-model">
-            <label>Model</label>
-            <select value={model} onChange={(event) => setModel(event.target.value)}>
-              {models.map((item) => <option key={item} value={item}>{friendlyModelName(item)}{engine?.downloaded_models.includes(item) ? ' · downloaded' : ''}</option>)}
-            </select>
-            <small className="field-note">{modelReady ? 'Ready to use.' : 'Download this model once before creating subtitles.'}</small>
-          </div>
+            <div className={`model-state ${modelReady ? "ready" : "missing"}`}>
+              <span>{friendlyModelName(model)}</span>
+              <p>
+                {modelReady
+                  ? "Ready to use on this Mac."
+                  : "Download it once, then it stays available on this Mac."}
+              </p>
+            </div>
 
-          <div className="field task-action">
-            <label>Next step</label>
-            <button className="primary action-button" type={modelReady ? 'submit' : 'button'} disabled={busy || (modelReady && (!inputPath || !outputDir))} onClick={modelReady ? undefined : () => void handlePrimaryAction()}>
-              {primaryActionLabel}
-            </button>
-            <small className="field-note">{modelReady ? 'File selected? Create subtitles.' : 'Download the selected model, then run.'}</small>
-          </div>
+            <div className="field task-action">
+              <label>Action</label>
+              <button
+                className="primary action-button"
+                type={modelReady ? "submit" : "button"}
+                disabled={busy || (modelReady && (!inputPath || !outputDir))}
+                onClick={
+                  modelReady ? undefined : () => void handlePrimaryAction()
+                }
+              >
+                {primaryActionLabel}
+              </button>
+              <small className="field-note">
+                {modelReady
+                  ? "Once your file is selected, create the subtitles."
+                  : "Download this model first, then you can create subtitles."}
+              </small>
+            </div>
+          </aside>
         </div>
 
-        <details className="advanced" open>
-          <summary>Options</summary>
+        <div className="message inline-message" aria-live="polite">
+          {isPending ? "Refreshing history..." : message}
+          {progress ? <ProgressBar progress={progress} /> : null}
+        </div>
+
+        <details className="advanced">
+          <summary>More options</summary>
           <div className="advanced-grid">
             <div className="field">
               <label>Language</label>
-              <select value={languageCode} onChange={(event) => setLanguageCode(event.target.value)}>
-                {languages.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+              <select
+                value={languageCode}
+                onChange={(event) => setLanguageCode(event.target.value)}
+              >
+                {languages.map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.label}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div className="field">
-              <label>Script</label>
-              <select value={script} onChange={(event) => setScript(event.target.value)}>
+              <label>Writing system</label>
+              <select
+                value={script}
+                onChange={(event) => setScript(event.target.value)}
+              >
                 <option value="latin">Latin</option>
                 <option value="auto">Keep original</option>
               </select>
             </div>
 
             <div className="field">
-              <label>Words per caption</label>
-              <input type="number" min={1} max={8} value={maxWords} onChange={(event) => setMaxWords(Number(event.target.value))} />
+              <label>Words in each subtitle line</label>
+              <input
+                type="number"
+                min={1}
+                max={8}
+                value={maxWords}
+                onChange={(event) => setMaxWords(Number(event.target.value))}
+              />
             </div>
           </div>
         </details>
       </form>
 
-      <section className="message" aria-live="polite">
-        {isPending ? 'Refreshing history...' : message}
-        {progress ? <ProgressBar progress={progress} /> : null}
-      </section>
-
-      {transcript.length > 0 ? (
+      {busy && transcript.length > 0 ? (
         <section className="transcript">
           <div className="section-heading">
-            <h2>Transcript preview</h2>
-            <span>{transcript.length} recent segments</span>
+            <h2>Live transcript</h2>
+            <span>{transcript.length} latest lines</span>
           </div>
           <div className="transcript-list">
             {transcript.map((segment, index) => (
-              <div className="transcript-row" key={`${segment.start_seconds}-${index}`}>
+              <div
+                className="transcript-row"
+                key={`${segment.start_seconds}-${index}`}
+              >
                 <time>{formatTime(segment.start_seconds)}</time>
                 <p>{segment.text}</p>
               </div>
@@ -293,64 +394,116 @@ export default function App() {
         </section>
       ) : null}
 
-      <section className="history">
-        <div className="section-heading">
-          <h2>Recent jobs</h2>
-          <button type="button" onClick={() => void refresh()}>Refresh</button>
+      <details className="history-panel">
+        <summary>Previous subtitle jobs</summary>
+        <div className="history-header">
+          <span>
+            {jobs.length === 0
+              ? "Nothing here yet."
+              : `${jobs.length} saved job${jobs.length === 1 ? "" : "s"}`}
+          </span>
+          <button type="button" onClick={() => void refresh()}>
+            Refresh
+          </button>
         </div>
-        {jobs.length === 0 ? <p className="empty">No jobs yet.</p> : null}
+        {jobs.length === 0 ? (
+          <p className="empty">After you run a file, it will show up here.</p>
+        ) : null}
         <div className="jobs-list">
           {jobs.map((job) => (
             <article className="job" key={job.id}>
               <div>
                 <strong>{fileName(job.input_path)}</strong>
-                <p>{job.language_label} / {job.script} / {job.model} / {job.max_words_per_caption} words</p>
-                {job.error_message ? <p className="error">{job.error_message}</p> : null}
+                <p>
+                  {job.language_label} /{" "}
+                  {job.script === "latin" ? "Latin" : "Keep original"} /{" "}
+                  {friendlyModelName(job.model)}
+                </p>
+                {job.error_message ? (
+                  <p className="error">{job.error_message}</p>
+                ) : null}
               </div>
               <span className={`pill ${job.status}`}>{job.status}</span>
               <div className="job-actions">
-                {job.output_path ? <button type="button" onClick={() => void openPath(job.output_path!)}>Open</button> : null}
-                {job.output_path ? <button type="button" onClick={() => void revealPath(job.output_path!)}>Reveal</button> : null}
+                {job.output_path ? (
+                  <button
+                    type="button"
+                    onClick={() => void openPath(job.output_path!)}
+                  >
+                    Open
+                  </button>
+                ) : null}
+                {job.output_path ? (
+                  <button
+                    type="button"
+                    onClick={() => void revealPath(job.output_path!)}
+                  >
+                    Reveal
+                  </button>
+                ) : null}
               </div>
             </article>
           ))}
         </div>
-      </section>
+      </details>
     </main>
   );
 }
 
 function fileName(path: string) {
-  return path.split('/').pop() || path;
+  return path.split("/").pop() || path;
 }
 
 function friendlyModelName(model: string) {
   return model
-    .replace('large-v3-turbo-q8_0', 'Large v3 Turbo Q8')
-    .replace('large-v3-turbo', 'Large v3 Turbo')
-    .replace('large-v3', 'Large v3')
-    .replace('medium', 'Medium')
-    .replace('small', 'Small');
+    .replace("large-v3-turbo-q8_0", "Large v3 Turbo Q8")
+    .replace("large-v3-turbo", "Large v3 Turbo")
+    .replace("large-v3", "Large v3")
+    .replace("medium", "Medium")
+    .replace("small", "Small");
 }
 
 function formatTime(seconds: number) {
   const safeSeconds = Math.max(0, Math.floor(seconds));
   const minutes = Math.floor(safeSeconds / 60);
   const remainingSeconds = safeSeconds % 60;
-  return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
+  return `${minutes}:${remainingSeconds.toString().padStart(2, "0")}`;
 }
 
 function ProgressBar({ progress }: { progress: ProgressEvent }) {
-  const hasPercent = typeof progress.percent === 'number';
+  const hasPercent = typeof progress.percent === "number";
   return (
     <div className="progress-block">
       <div className="progress-meta">
-        <span>{progress.phase}</span>
-        <span>{hasPercent ? `${Math.round(progress.percent ?? 0)}%` : 'working'}</span>
+        <span>{progressLabel(progress.phase)}</span>
+        <span>
+          {hasPercent ? `${Math.round(progress.percent ?? 0)}%` : "Working"}
+        </span>
       </div>
-      <div className={`progress-track ${hasPercent ? '' : 'indeterminate'}`}>
-        <div className="progress-fill" style={hasPercent ? { width: `${progress.percent}%` } : undefined} />
+      <div className={`progress-track ${hasPercent ? "" : "indeterminate"}`}>
+        <div
+          className="progress-fill"
+          style={hasPercent ? { width: `${progress.percent}%` } : undefined}
+        />
       </div>
     </div>
   );
+}
+
+function progressLabel(phase: string) {
+  switch (phase) {
+    case "download":
+      return "Downloading model";
+    case "preparing":
+    case "prepare":
+      return "Preparing audio";
+    case "transcribe":
+      return "Listening and transcribing";
+    case "split":
+      return "Building subtitle file";
+    case "done":
+      return "Finished";
+    default:
+      return "Working";
+  }
 }

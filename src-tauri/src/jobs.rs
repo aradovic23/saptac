@@ -153,10 +153,10 @@ fn create_job(app: &AppHandle, options: &JobOptions) -> Result<Job, String> {
 }
 
 fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), String> {
-    progress::emit(app, "job", "Checking transcription models...", Some(0.0));
+    progress::emit(app, "preparing", "Checking what is ready...", Some(0.0));
     let engine_state = models::check_engine(app)?;
     if engine_state.install_status != "ready" {
-        return Err("Transcription models are not downloaded yet".to_string());
+        return Err("Download a speech model before creating subtitles.".to_string());
     }
 
     let input_path = PathBuf::from(&options.input_path);
@@ -170,15 +170,15 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
 
     update_job_running(app, job_id)?;
 
-    progress::emit(app, "job", "Loading Whisper model...", Some(5.0));
+    progress::emit(app, "preparing", "Loading the speech model...", Some(5.0));
     let whisper_model_path = models::whisper_model_path(app, &options.model)?;
     let whisper_model_path = whisper_model_path.display().to_string();
-    progress::emit(app, "prepare", "Preparing audio for transcription...", None);
+    progress::emit(app, "prepare", "Preparing the audio...", None);
     let transcription_input = prepare_audio_input(app, job_id, &input_path)?;
     progress::emit(
         app,
         "transcribe",
-        "Transcribing audio. This can take a while...",
+        "Listening and turning speech into text...",
         None,
     );
     let transcribe_result = transcriber::transcribe_wav(
@@ -190,7 +190,7 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
     cleanup_temp_audio(&transcription_input, &input_path);
     let segments = transcribe_result?;
 
-    progress::emit(app, "split", "Creating short SRT captions...", Some(90.0));
+    progress::emit(app, "split", "Building the subtitle file...", Some(90.0));
     update_job_status(app, job_id, "splitting", None, None)?;
     let final_path = split_output_path(&input_path, &output_dir)?;
     srt::write_split_srt_from_segments(
@@ -203,7 +203,7 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
     progress::emit(
         app,
         "done",
-        format!("Done: {}", final_path.display()),
+        format!("Subtitles are ready: {}", final_path.display()),
         Some(100.0),
     );
     Ok(())
@@ -222,19 +222,19 @@ fn prepare_audio_input(app: &AppHandle, job_id: i64, input_path: &Path) -> Resul
         .arg(input_path)
         .arg(&output_path)
         .output()
-        .map_err(|err| format!("Could not prepare audio with afconvert: {err}"))?;
+        .map_err(|err| format!("We couldn't prepare the audio from this file: {err}"))?;
 
     if output.status.success() && output_path.exists() {
-        progress::emit(app, "prepare", "Audio prepared.", Some(12.0));
+        progress::emit(app, "prepare", "Audio is ready.", Some(12.0));
         Ok(output_path)
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let details = if stderr.is_empty() { stdout } else { stderr };
         Err(if details.is_empty() {
-            "Could not extract audio from this media file.".to_string()
+            "We couldn't read the audio from this file.".to_string()
         } else {
-            format!("Could not extract audio from this media file: {details}")
+            format!("We couldn't read the audio from this file: {details}")
         })
     }
 }
