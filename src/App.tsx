@@ -218,10 +218,6 @@ export default function App() {
     }
   }
 
-  async function openPath(path: string) {
-    await invoke("open_path", { path });
-  }
-
   async function previewSubtitle(path: string) {
     const contents = await invoke<string>("read_subtitle_file", { path });
     setSubtitlePreview({ title: fileName(path), contents });
@@ -232,7 +228,6 @@ export default function App() {
   }
 
   const modelReady = engine?.downloaded_models.includes(model) ?? false;
-  const engineReady = engine?.install_status === "ready" && modelReady;
   const primaryActionLabel = modelReady
     ? busy
       ? "Working..."
