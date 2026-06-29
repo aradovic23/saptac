@@ -177,13 +177,15 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
     let vad_model_path = vad_model_path.display().to_string();
     let scribble = Scribble::new([whisper_model_path.as_str()], vad_model_path.as_str())
         .map_err(|err| format!("Could not initialize Scribble: {err}"))?;
+    progress::emit(app, "prepare", "Preparing audio for transcription...", None);
+    let transcription_input = prepare_audio_input(app, job_id, &input_path)?;
     progress::emit(
         app,
         "transcribe",
         "Transcribing audio. This can take a while...",
         None,
     );
-    let input = fs::File::open(&input_path)
+    let input = fs::File::open(&transcription_input)
         .map_err(|err| format!("Could not open input file {}: {err}", input_path.display()))?;
     let mut transcription_json = Vec::new();
     let opts = Opts {
@@ -195,9 +197,11 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
         incremental_min_window_seconds: 1,
     };
 
-    scribble
+    let transcribe_result = scribble
         .transcribe(input, &mut transcription_json, &opts)
-        .map_err(|err| format!("Transcription failed: {err}"))?;
+        .map_err(|err| format!("Transcription failed: {err}"));
+    cleanup_temp_audio(&transcription_input, &input_path);
+    transcribe_result?;
 
     progress::emit(app, "split", "Creating short SRT captions...", Some(90.0));
     update_job_status(app, job_id, "splitting", None, None)?;
@@ -218,6 +222,42 @@ fn run_job(app: &AppHandle, job_id: i64, options: &JobOptions) -> Result<(), Str
         Some(100.0),
     );
     Ok(())
+}
+
+fn prepare_audio_input(app: &AppHandle, job_id: i64, input_path: &Path) -> Result<PathBuf, String> {
+    let output_path = std::env::temp_dir().join(format!("saptac-job-{job_id}.wav"));
+    let _ = fs::remove_file(&output_path);
+    let output = Command::new("/usr/bin/afconvert")
+        .arg("-f")
+        .arg("WAVE")
+        .arg("-d")
+        .arg("LEI16@16000")
+        .arg("-c")
+        .arg("1")
+        .arg(input_path)
+        .arg(&output_path)
+        .output()
+        .map_err(|err| format!("Could not prepare audio with afconvert: {err}"))?;
+
+    if output.status.success() && output_path.exists() {
+        progress::emit(app, "prepare", "Audio prepared.", Some(12.0));
+        Ok(output_path)
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let details = if stderr.is_empty() { stdout } else { stderr };
+        Err(if details.is_empty() {
+            "Could not extract audio from this media file.".to_string()
+        } else {
+            format!("Could not extract audio from this media file: {details}")
+        })
+    }
+}
+
+fn cleanup_temp_audio(transcription_input: &Path, original_input: &Path) {
+    if transcription_input != original_input {
+        let _ = fs::remove_file(transcription_input);
+    }
 }
 
 fn split_output_path(input_path: &Path, output_dir: &Path) -> Result<PathBuf, String> {
