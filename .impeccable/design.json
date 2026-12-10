@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T23:23:46Z",
+  "title": "Design System: Saptac",
+  "extensions": {
+    "typographyMeta": {
+      "title": { "displayName": "Window content title", "purpose": "Names the current job state." },
+      "body": { "displayName": "Body", "purpose": "Instructions and source filename." },
+      "status": { "displayName": "Status", "purpose": "Progress, hints, and output settings." }
+    }
+  },
+  "components": [],
+  "narrative": {
+    "northStar": "One file on the desk",
+    "overview": "A compact, single-window Mac utility. Follow Apple’s Human Interface Guidelines and use AppKit directly. The window steps from intake to transcription to the SRT handoff. Secondary jobs belong in an options sheet or recent-jobs menu.",
+    "dos": [
+      "Do show only the actions that make sense for the current file.",
+      "Do use macOS semantic colors, controls, and SF Symbols."
+    ],
+    "donts": ["Don't put web UI or custom chrome back into the desktop window."]
+  }
+}

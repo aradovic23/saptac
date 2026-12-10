@@ -1,7 +1,10 @@
-import { invoke } from "@tauri-apps/api/core";
+import { setWindowGlass } from "@sosweetham/tauri-plugin-system-components-api";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FormEvent, useEffect, useState, useTransition } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import { SystemButton, SystemProgress } from "./system-controls";
 
 type EngineState = {
   whisper_path: string | null;
@@ -66,26 +69,36 @@ const models = [
   "small",
 ];
 
+const mediaExtensions = ["mp4", "mov", "m4v", "mp3", "m4a", "wav", "aac", "flac"];
+
 export default function App() {
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [inputPath, setInputPath] = useState("");
-  const [outputDir, setOutputDir] = useState("");
+  const [customOutputDir, setCustomOutputDir] = useState("");
   const [model, setModel] = useState("large-v3-turbo-q8_0");
-  const [languageCode, setLanguageCode] = useState("hr");
+  const [languageCode, setLanguageCode] = useState("sr");
   const [script, setScript] = useState("latin");
   const [maxWords, setMaxWords] = useState(3);
-  const [message, setMessage] = useState(
-    "Checking what is ready on this Mac...",
-  );
+  const [message, setMessage] = useState("");
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEvent[]>([]);
+  const [result, setResult] = useState<{ jobId: number; path: string } | null>(null);
   const [subtitlePreview, setSubtitlePreview] =
     useState<SubtitlePreview | null>(null);
-  const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const inputDir = inputPath ? inputPath.slice(0, inputPath.lastIndexOf("/")) || "/" : "";
+  const outputDir = customOutputDir || inputDir;
+  const modelReady = engine?.downloaded_models.includes(model) ?? false;
+  const language = languages.find((item) => item.code === languageCode) ?? languages[0];
 
   useEffect(() => {
+    if (isTauri()) {
+      void setWindowGlass({ cornerRadius: 0 })
+        .then(() => document.documentElement.classList.add("window-glass"))
+        .catch((error) => console.error("Could not enable window glass", error));
+    }
     let unlistenProgress: (() => void) | undefined;
     let unlistenTranscript: (() => void) | undefined;
     void listen<ProgressEvent>("saptac://progress", (event) => {
@@ -99,7 +112,10 @@ export default function App() {
     }).then((cleanup) => {
       unlistenTranscript = cleanup;
     });
-    void refresh();
+    void invoke<EngineState>("check_engine")
+      .then(setEngine)
+      .catch((error) => setMessage(String(error)));
+    void refreshJobs();
 
     return () => {
       unlistenProgress?.();
@@ -107,86 +123,91 @@ export default function App() {
     };
   }, []);
 
-  async function refresh() {
-    const [engineState, history] = await Promise.all([
-      invoke<EngineState>("check_engine"),
-      invoke<Job[]>("list_jobs"),
-    ]);
-    setEngine(engineState);
-    setJobs(history);
-    setMessage(
-      engineState.install_status === "ready"
-        ? "Ready to go."
-        : "Download a model to get started.",
-    );
+  useEffect(() => {
+    if (busy) return;
+    let active = true;
+    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (!active || payload.type === "over") return;
+      if (payload.type === "leave") {
+        setDropActive(false);
+        return;
+      }
+
+      const [path] = payload.paths;
+      const supported = payload.paths.length === 1 &&
+        mediaExtensions.includes(path.split(".").pop()?.toLowerCase() ?? "");
+      if (payload.type === "enter") {
+        setDropActive(supported);
+      } else {
+        setDropActive(false);
+        if (supported) {
+          selectInput(path);
+        } else {
+          setMessage("Drop one supported video or audio file at a time.");
+          setProgress(null);
+        }
+      }
+    });
+    void unlisten.catch((error) => console.error("Could not enable file drops", error));
+    return () => {
+      active = false;
+      void unlisten.then((cleanup) => cleanup(), () => {});
+    };
+  }, [busy]);
+
+  function selectInput(path: string) {
+    setInputPath(path);
+    setResult(null);
+    setMessage("");
+    setProgress(null);
   }
 
-  async function installEngine() {
-    setBusy(true);
-    const modelLabel = friendlyModelName(model);
-    setProgress({
-      phase: "download",
-      message: `Downloading ${modelLabel}...`,
-      percent: 0,
-    });
-    setMessage(`${modelLabel} is downloading. This can take a few minutes.`);
+  async function refreshJobs() {
     try {
-      const engineState = await invoke<EngineState>("install_engine", {
-        modelName: model,
-      });
-      setEngine(engineState);
-      setProgress({
-        phase: "download",
-        message: `${modelLabel} is ready to use.`,
-        percent: 100,
-      });
-      setMessage(`${modelLabel} is ready to use.`);
+      setJobs(await invoke<Job[]>("list_jobs"));
     } catch (error) {
-      setMessage(String(error));
-    } finally {
-      setBusy(false);
+      console.error("Could not load previous subtitle jobs", error);
     }
   }
 
   async function chooseInput() {
-    const selected = await open({
-      multiple: false,
-      directory: false,
-      filters: [
-        {
-          name: "Media",
-          extensions: ["mp4", "mov", "m4v", "mp3", "m4a", "wav", "aac", "flac"],
-        },
-      ],
-    });
-    if (typeof selected === "string") {
-      setInputPath(selected);
-      if (!outputDir) {
-        setOutputDir(selected.slice(0, selected.lastIndexOf("/")));
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Media", extensions: mediaExtensions }],
+      });
+      if (typeof selected === "string") {
+        selectInput(selected);
       }
+    } catch (error) {
+      setMessage(String(error));
     }
   }
 
   async function chooseOutputDir() {
     const selected = await open({ multiple: false, directory: true });
     if (typeof selected === "string") {
-      setOutputDir(selected);
+      setCustomOutputDir(selected);
     }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const language =
-      languages.find((item) => item.code === languageCode) ?? languages[0];
+    if (busy || !inputPath || !outputDir) return;
+
     setBusy(true);
+    setDropActive(false);
+    setResult(null);
     setTranscript([]);
-    setProgress({
-      phase: "preparing",
-      message: "Getting everything ready...",
-      percent: 0,
-    });
-    setMessage("Getting your file ready...");
+    setProgress(null);
     try {
+      if (!modelReady) {
+        setMessage("Downloading the speech model for this Mac...");
+        setEngine(await invoke<EngineState>("install_engine", { modelName: model }));
+      }
+      setProgress(null);
+      setMessage("Getting your file ready...");
       const job = await invoke<Job>("start_transcode", {
         options: {
           input_path: inputPath,
@@ -199,190 +220,216 @@ export default function App() {
         },
       });
       if (job.output_path) {
-        await revealPath(job.output_path);
+        setResult({ jobId: job.id, path: job.output_path });
+        setMessage("");
+        setProgress(null);
       }
-      setMessage(
-        `Subtitles are ready: ${job.output_path ?? "Saved successfully."}`,
-      );
-      startTransition(() => {
-        void refresh();
-      });
     } catch (error) {
       setProgress(null);
       setMessage(String(error));
-      startTransition(() => {
-        void refresh();
-      });
     } finally {
+      await refreshJobs();
       setBusy(false);
     }
   }
 
   async function previewSubtitle(path: string) {
-    const contents = await invoke<string>("read_subtitle_file", { path });
-    setSubtitlePreview({ title: fileName(path), contents });
+    try {
+      const contents = await invoke<string>("read_subtitle_file", { path });
+      setSubtitlePreview({ title: fileName(path), contents });
+    } catch (error) {
+      setMessage(String(error));
+    }
   }
 
   async function revealPath(path: string) {
-    await invoke("reveal_path", { path });
+    try {
+      await invoke("reveal_path", { path });
+    } catch (error) {
+      setMessage(String(error));
+    }
   }
 
-  const modelReady = engine?.downloaded_models.includes(model) ?? false;
-  const primaryActionLabel = modelReady
-    ? busy
-      ? "Working..."
-      : "Create subtitles"
-    : busy
-      ? "Downloading..."
-      : `Download ${friendlyModelName(model)}`;
-
-  async function handlePrimaryAction() {
-    if (modelReady) {
-      const fakeEvent = { preventDefault() {} } as FormEvent;
-      await submit(fakeEvent);
-      return;
+  async function dragSubtitle(jobId: number) {
+    try {
+      await invoke("drag_subtitle", { jobId });
+    } catch {
+      setMessage("Couldn’t start the drag. Use Show in Finder to locate the SRT.");
     }
-    await installEngine();
   }
 
   return (
     <main className="shell">
       <header className="topbar">
-        <div>
-          <h1>Saptac</h1>
-          <p className="eyebrow">vtpnncs cici!</p>
-        </div>
-        <p className={`inline-status ${modelReady ? "ready" : "missing"}`}>
-          {modelReady
-            ? `${friendlyModelName(model)} is ready`
-            : `${friendlyModelName(model)} still needs a one-time download`}
-        </p>
+        <h1>Saptac</h1>
+        <p className="dedication">vtpnncs cici!</p>
       </header>
 
-      <form className="card task-panel" onSubmit={submit}>
-        <div className="task-grid">
-          <div className="primary-stack">
-            <div className="field task-file">
-              <label>Choose a video or audio file</label>
-              <div className="picker-row">
-                <input
-                  readOnly
-                  value={inputPath}
-                  placeholder="Select an MP4, MOV, MP3, WAV..."
-                />
-                <button type="button" onClick={chooseInput}>
-                  Select file
-                </button>
-              </div>
-            </div>
-
-            <div className="field task-output">
-              <label>Save subtitles here</label>
-              <div className="picker-row">
-                <input
-                  readOnly
-                  value={outputDir}
-                  placeholder="Choose the output folder"
-                />
-                <button type="button" onClick={chooseOutputDir}>
-                  Select folder
-                </button>
-              </div>
-            </div>
+      <form className="task-panel" onSubmit={submit}>
+        {inputPath ? (
+          <div className={`source-row${dropActive ? " drop-active" : ""}`}>
+            <FileIcon />
+            <p className="file-name" title={inputPath}>{fileName(inputPath)}</p>
+            <SystemButton type="button" onClick={chooseInput} disabled={busy}>
+              Change file
+            </SystemButton>
           </div>
+        ) : (
+          <div className={`drop-zone${dropActive ? " drop-active" : ""}`}>
+            <FileIcon />
+            <h2>{dropActive ? "Drop to select" : "Drop a video or audio file"}</h2>
+            <SystemButton className="primary" type="button" prominent onClick={chooseInput}>
+              Choose file
+            </SystemButton>
+          </div>
+        )}
 
-          <aside className="run-panel">
-            <div className="field task-model">
-              <label>Speech model</label>
-              <select
-                value={model}
-                onChange={(event) => setModel(event.target.value)}
+        {result ? (
+          <section className="subtitle-result" aria-label="Subtitle file">
+            <h2>Subtitles ready</h2>
+            <div className="result-actions">
+              <button
+                className="drag-subtitle"
+                type="button"
+                draggable
+                title={result.path}
+                aria-label={`${fileName(result.path)}. Drag to share or press to show in Finder.`}
+                onDragStart={(event) => {
+                  event.preventDefault();
+                  void dragSubtitle(result.jobId);
+                }}
+                onClick={() => void revealPath(result.path)}
               >
-                {models.map((item) => (
-                  <option key={item} value={item}>
-                    {friendlyModelName(item)}
-                    {engine?.downloaded_models.includes(item)
-                      ? " · downloaded"
-                      : ""}
-                  </option>
-                ))}
-              </select>
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+                  <circle cx="6" cy="4" r="1" /><circle cx="10" cy="4" r="1" />
+                  <circle cx="6" cy="8" r="1" /><circle cx="10" cy="8" r="1" />
+                  <circle cx="6" cy="12" r="1" /><circle cx="10" cy="12" r="1" />
+                </svg>
+                <span>{fileName(result.path)}</span>
+              </button>
+              <SystemButton type="button" onClick={() => void revealPath(result.path)}>
+                Show in Finder
+              </SystemButton>
             </div>
+            <small className="field-note">
+              Drag into CapCut or use <strong>Captions → Add Captions</strong>.
+            </small>
+          </section>
+        ) : null}
 
-            <div className={`model-state ${modelReady ? "ready" : "missing"}`}>
-              <span>{friendlyModelName(model)}</span>
-              <p>
-                {modelReady
-                  ? "Ready to use on this Mac."
-                  : "Download it once, then it stays available on this Mac."}
+        <div className={message ? "task-status" : "task-status task-status-quiet"} role="status">
+          {message ? (
+            <div className={`message${busy ? "" : " message-error"}`}>
+              {busy && progress ? <ProgressBar progress={progress} /> : message}
+            </div>
+          ) : result ? <span className="visually-hidden">Subtitles ready.</span> : null}
+        </div>
+
+        {!result ? (
+          <div className="task-footer">
+            <div>
+              <p className="output-summary">
+                {language.code === "auto" ? "Detect language" : language.label}
+                {script === "latin" ? " · Latin" : " · Original script"} · SRT
+              </p>
+              <p className="field-note">
+                {inputPath && engine && !modelReady
+                  ? "First use: downloads the selected speech model."
+                  : "For CapCut, use the video exported from your edit."}
               </p>
             </div>
-
-            <div className="field task-action">
-              <label>Action</label>
-              <button
-                className="primary action-button"
-                type={modelReady ? "submit" : "button"}
-                disabled={busy || (modelReady && (!inputPath || !outputDir))}
-                onClick={
-                  modelReady ? undefined : () => void handlePrimaryAction()
-                }
-              >
-                {primaryActionLabel}
-              </button>
-              <small className="field-note">
-                {modelReady
-                  ? "Once your file is selected, create the subtitles."
-                  : "Download this model first, then you can create subtitles."}
-              </small>
-            </div>
-          </aside>
-        </div>
-
-        <div className="message inline-message" aria-live="polite">
-          {isPending ? "Refreshing history..." : message}
-          {progress ? <ProgressBar progress={progress} /> : null}
-        </div>
+            {inputPath ? (
+              <SystemButton className="primary action-button" type="submit" prominent disabled={busy}>
+                {busy ? "Working…" : "Create subtitles"}
+              </SystemButton>
+            ) : null}
+          </div>
+        ) : null}
 
         <details className="advanced">
           <summary>More options</summary>
-          <div className="advanced-grid">
+          <fieldset className="advanced-options" disabled={busy}>
             <div className="field">
-              <label>Language</label>
-              <select
-                value={languageCode}
-                onChange={(event) => setLanguageCode(event.target.value)}
-              >
-                {languages.map((item) => (
-                  <option key={item.code} value={item.code}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+              <label htmlFor="output-folder">Save subtitles in</label>
+              <div className="picker-row">
+                <input
+                  id="output-folder"
+                  readOnly
+                  value={customOutputDir}
+                  placeholder="Same folder as the video or audio file"
+                />
+                {customOutputDir ? (
+                  <button type="button" onClick={() => setCustomOutputDir("")}>
+                    Reset
+                  </button>
+                ) : null}
+                <button type="button" onClick={chooseOutputDir}>
+                  Choose folder
+                </button>
+              </div>
             </div>
-
-            <div className="field">
-              <label>Writing system</label>
-              <select
-                value={script}
-                onChange={(event) => setScript(event.target.value)}
-              >
-                <option value="latin">Latin</option>
-                <option value="auto">Keep original</option>
-              </select>
+            <div className="advanced-grid">
+              <div className="field">
+                <label htmlFor="speech-model">Speech model</label>
+                <select
+                  id="speech-model"
+                  value={model}
+                  onChange={(event) => setModel(event.target.value)}
+                >
+                  {models.map((item) => (
+                    <option key={item} value={item}>
+                      {friendlyModelName(item)}
+                      {engine?.downloaded_models.includes(item) ? " · downloaded" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="speech-language">Spoken language</label>
+                <select
+                  id="speech-language"
+                  value={languageCode}
+                  onChange={(event) => setLanguageCode(event.target.value)}
+                >
+                  {languages.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="writing-system">Writing system</label>
+                <select
+                  id="writing-system"
+                  value={script}
+                  onChange={(event) => setScript(event.target.value)}
+                >
+                  <option value="latin">Latin</option>
+                  <option value="auto">Keep original</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="caption-length">Words per caption</label>
+                <input
+                  id="caption-length"
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={maxWords}
+                  onChange={(event) => setMaxWords(Number(event.target.value))}
+                />
+              </div>
             </div>
-
-            <div className="field">
-              <label>Words in each subtitle line</label>
-              <input
-                type="number"
-                min={1}
-                max={8}
-                value={maxWords}
-                onChange={(event) => setMaxWords(Number(event.target.value))}
-              />
-            </div>
-          </div>
+            {result ? (
+              <div className="task-footer">
+                <button type="submit">Create again</button>
+                {engine && !modelReady ? (
+                  <small className="field-note">Downloads the selected model on first use.</small>
+                ) : null}
+              </div>
+            ) : null}
+          </fieldset>
         </details>
       </form>
 
@@ -390,7 +437,7 @@ export default function App() {
         <section className="transcript">
           <div className="section-heading">
             <h2>Live transcript</h2>
-            <span>{transcript.length} latest lines</span>
+            <span>{transcript.length} {transcript.length === 1 ? "line" : "lines"}</span>
           </div>
           <div className="transcript-list">
             {transcript.map((segment, index) => (
@@ -406,32 +453,28 @@ export default function App() {
         </section>
       ) : null}
 
-      {subtitlePreview ? (
-        <section className="preview-panel">
-          <div className="section-heading">
-            <h2>{subtitlePreview.title}</h2>
-            <button type="button" onClick={() => setSubtitlePreview(null)}>
-              Close
-            </button>
-          </div>
-          <pre className="subtitle-preview">{subtitlePreview.contents}</pre>
-        </section>
-      ) : null}
-
-      <details className="history-panel" open>
-        <summary>Previous subtitle jobs</summary>
+      <details className="history-panel">
+        <summary>Recent jobs{jobs.length ? ` (${jobs.length})` : ""}</summary>
         <div className="history-header">
           <span>
             {jobs.length === 0
-              ? "Nothing here yet."
+              ? "Your completed and failed jobs will appear here."
               : `${jobs.length} saved job${jobs.length === 1 ? "" : "s"}`}
           </span>
-          <button type="button" onClick={() => void refresh()}>
+          <button type="button" onClick={() => void refreshJobs()}>
             Refresh
           </button>
         </div>
-        {jobs.length === 0 ? (
-          <p className="empty">After you run a file, it will show up here.</p>
+        {subtitlePreview ? (
+          <section className="preview-panel">
+            <div className="section-heading">
+              <h2>{subtitlePreview.title}</h2>
+              <button type="button" onClick={() => setSubtitlePreview(null)}>
+                Close preview
+              </button>
+            </div>
+            <pre className="subtitle-preview">{subtitlePreview.contents}</pre>
+          </section>
         ) : null}
         <div className="jobs-list">
           {jobs.map((job) => (
@@ -463,7 +506,7 @@ export default function App() {
                     className="job-action-secondary"
                     onClick={() => void revealPath(job.output_path!)}
                   >
-                    Reveal
+                    Show in Finder
                   </button>
                 ) : null}
               </div>
@@ -472,6 +515,15 @@ export default function App() {
         </div>
       </details>
     </main>
+  );
+}
+
+function FileIcon() {
+  return (
+    <svg className="file-icon" width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <path d="M9 6h12l6 6v16a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" />
+      <path d="M21 6v6h6M12 19h4m3 0h3m-10 5h10" />
+    </svg>
   );
 }
 
@@ -524,12 +576,7 @@ function ProgressBar({ progress }: { progress: ProgressEvent }) {
           {hasPercent ? `${Math.round(progress.percent ?? 0)}%` : "Working"}
         </span>
       </div>
-      <div className={`progress-track ${hasPercent ? "" : "indeterminate"}`}>
-        <div
-          className="progress-fill"
-          style={hasPercent ? { width: `${progress.percent}%` } : undefined}
-        />
-      </div>
+      <SystemProgress label={progressLabel(progress.phase)} percent={progress.percent} />
     </div>
   );
 }
