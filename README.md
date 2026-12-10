@@ -61,9 +61,10 @@ src-tauri/target/release/bundle/macos/Saptac.app
 The simplest release asset is a zipped `.app` bundle:
 
 ```bash
+codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Saptac.app
 ditto -c -k --keepParent \
   src-tauri/target/release/bundle/macos/Saptac.app \
-  Saptac-v0.2.0-aarch64.zip
+  Saptac-v0.2.1-aarch64.zip
 ```
 
 This creates a file you can upload to GitHub Releases and download on another Apple Silicon Mac.
@@ -73,33 +74,33 @@ This creates a file you can upload to GitHub Releases and download on another Ap
 Push the commit used to build the zip, then create a draft targeting that commit:
 
 ```bash
-gh release create v0.2.0 \
-  Saptac-v0.2.0-aarch64.zip \
+gh release create v0.2.1 \
+  Saptac-v0.2.1-aarch64.zip \
   --draft --target "$(git rev-parse HEAD)" \
-  --title "Saptac v0.2.0" \
+  --title "Saptac v0.2.1" \
   --notes "Apple Silicon macOS build."
 ```
 
 If you need to update the release later, build a new zip and upload it:
 
 ```bash
-gh release upload v0.2.0 Saptac-v0.2.0-aarch64.zip --clobber
+gh release upload v0.2.1 Saptac-v0.2.1-aarch64.zip --clobber
 ```
 
 ## Install on another Mac
 
 1. Sign in to GitHub with an account that has access to the private repo.
 2. Open the repo's Releases page.
-3. Download `Saptac-v0.2.0-aarch64.zip`.
+3. Download `Saptac-v0.2.1-aarch64.zip`.
 4. Unzip it.
 5. Move `Saptac.app` to `/Applications`.
-6. Right-click `Saptac.app` and choose `Open` the first time.
+6. Open `Saptac.app`. If macOS blocks the first launch, go to **System Settings → Privacy & Security → Open Anyway**.
 
 Notes:
 
 - This build is for Apple Silicon (`aarch64`) and requires macOS 26 or later.
 - The desktop UI is built entirely in AppKit, using Apple's system controls and appearance.
-- The app is not code-signed or notarized yet, so macOS will warn before first launch.
+- The app is ad-hoc signed and is not notarized, so macOS may warn before first launch.
 - The other Mac will need internet access the first time a model is downloaded inside the app.
 
 ## App-managed data
