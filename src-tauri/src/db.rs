@@ -32,6 +32,11 @@ fn migrate(conn: &Connection) -> Result<(), String> {
           updated_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS job_transcripts (
+          job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+          transcript TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS engine_state (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           uv_path TEXT,
@@ -57,11 +62,8 @@ fn migrate(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|err| format!("Could not migrate database: {err}"))?;
 
-    conn.execute(
-        "ALTER TABLE jobs ADD COLUMN segment_count INTEGER",
-        [],
-    )
-    .ok();
+    conn.execute("ALTER TABLE jobs ADD COLUMN segment_count INTEGER", [])
+        .ok();
 
     Ok(())
 }

@@ -1,6 +1,4 @@
 use serde::Deserialize;
-use std::fs;
-use std::path::Path;
 
 #[derive(Debug, Deserialize)]
 pub struct Segment {
@@ -18,12 +16,11 @@ pub struct Token {
     pub text: String,
 }
 
-pub fn write_split_srt_from_segments(
+pub fn split_srt_from_segments(
     segments: &[Segment],
-    output_path: &Path,
     max_words: usize,
     script: &str,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let max_words = max_words.max(1);
     let mut output = Vec::new();
     let mut index = 1;
@@ -36,15 +33,10 @@ pub fn write_split_srt_from_segments(
         };
 
         for (start_ms, end_ms, text) in chunks {
-            let text = clean_text(&text);
+            let text = caption_text(&text, script);
             if text.is_empty() {
                 continue;
             }
-            let text = if script == "latin" {
-                cyrillic_to_latin(&text)
-            } else {
-                text
-            };
             output.push(index.to_string());
             output.push(format!("{} --> {}", from_ms(start_ms), from_ms(end_ms)));
             output.push(text);
@@ -57,8 +49,40 @@ pub fn write_split_srt_from_segments(
         return Err("No subtitle segments were produced".to_string());
     }
 
-    fs::write(output_path, output.join("\n"))
-        .map_err(|err| format!("Could not write SRT {}: {err}", output_path.display()))
+    Ok(output.join("\n"))
+}
+
+pub fn plain_transcript(segments: &[Segment], script: &str) -> String {
+    segments
+        .iter()
+        .map(|segment| caption_text(&segment.text, script))
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn transcript_from_srt(srt: &str) -> String {
+    srt.trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .split("\n\n")
+        .filter_map(|cue| {
+            let mut lines = cue.trim().lines();
+            lines.next()?.trim().parse::<usize>().ok()?;
+            let (_, _) = lines.next()?.split_once(" --> ")?;
+            Some(clean_text(&lines.collect::<Vec<_>>().join(" ")))
+        })
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn caption_text(text: &str, script: &str) -> String {
+    let text = clean_text(text);
+    if script == "latin" {
+        cyrillic_to_latin(&text)
+    } else {
+        text
+    }
 }
 
 fn split_token_words(segment: &Segment, max_words: usize) -> Vec<(i64, i64, String)> {
@@ -231,6 +255,12 @@ fn cyrillic_to_latin(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_legacy_srt_as_plain_text() {
+        let srt = "\u{feff}1\r\n00:00:01,000 --> 00:00:02,000\r\nZdravo!\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n123\r\njoš reči.";
+        assert_eq!(transcript_from_srt(srt), "Zdravo! 123 još reči.");
+    }
 
     #[test]
     fn transliterates_serbian_cyrillic() {

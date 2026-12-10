@@ -1,13 +1,17 @@
 use crate::db;
+use crate::jobs::JobControl;
 use crate::paths::AppPaths;
 use crate::progress;
+use crate::safetensors;
 use chrono::Utc;
 use reqwest::blocking::Client;
 use rusqlite::params;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::AppHandle;
 
 const DEFAULT_WHISPER_MODEL: &str = "large-v3-turbo-q8_0";
@@ -17,7 +21,30 @@ pub struct ModelSpec {
     pub kind: &'static str,
     pub name: &'static str,
     pub filename: &'static str,
-    pub url: &'static str,
+    source: ModelSource,
+}
+
+#[derive(Clone, Copy)]
+enum ModelSource {
+    Ggml {
+        url: &'static str,
+        sha256: Option<&'static str>,
+    },
+    Safetensors {
+        header: &'static [u8],
+        parts: &'static [ModelPart],
+        tensor_count: usize,
+    },
+}
+
+struct ModelPart {
+    url: &'static str,
+    sha256: &'static str,
+    size: u64,
+}
+
+const fn ggml(url: &'static str) -> ModelSource {
+    ModelSource::Ggml { url, sha256: None }
 }
 
 const WHISPER_MODELS: &[ModelSpec] = &[
@@ -25,32 +52,77 @@ const WHISPER_MODELS: &[ModelSpec] = &[
         kind: "whisper",
         name: "large-v3-turbo-q8_0",
         filename: "ggml-large-v3-turbo-q8_0.bin",
-        url:
+        source: ggml(
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin",
+        ),
     },
     ModelSpec {
         kind: "whisper",
         name: "large-v3-turbo",
         filename: "ggml-large-v3-turbo.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
+        source: ggml("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"),
     },
     ModelSpec {
         kind: "whisper",
         name: "large-v3",
         filename: "ggml-large-v3.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
+        source: ggml("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"),
+    },
+    ModelSpec {
+        kind: "whisper",
+        name: "large-v3-sr-sagicc",
+        filename: "ggml-large-v3-sr.bin",
+        source: ModelSource::Ggml {
+            url: "https://huggingface.co/Sagicc/Whisper.cpp/resolve/658f5f6/ggml-large-v3-sr.bin",
+            sha256: Some("a9c3e597f4126e5c0c1dbacdd0545bfaa1b590ebb81a70a2fb516ec062cfbaa8"),
+        },
+    },
+    ModelSpec {
+        kind: "whisper",
+        name: "large-v3-sr-cmb",
+        filename: "ggml-large-v3-sr-cmb.bin",
+        source: ModelSource::Safetensors {
+            header: include_bytes!("../model-headers/large-v3-sr-cmb.ggml-header"),
+            parts: &[
+                ModelPart {
+                    url: "https://huggingface.co/Sagicc/whisper-large-v3-sr-cmb/resolve/ee8c1d7/model-00001-of-00002.safetensors",
+                    sha256: "434e50a2bcf5c3b9e2b9ddaf341c9226bb02045b86410ed973b9cf935ceba8b3",
+                    size: 4_993_448_880,
+                },
+                ModelPart {
+                    url: "https://huggingface.co/Sagicc/whisper-large-v3-sr-cmb/resolve/ee8c1d7/model-00002-of-00002.safetensors",
+                    sha256: "fb743346410972c0d9c91e62a8ed9d8032f87c6ae7d19acd8dc7b2857c23d01a",
+                    size: 1_180_663_192,
+                },
+            ],
+            tensor_count: 1_259,
+        },
+    },
+    ModelSpec {
+        kind: "whisper",
+        name: "medium-sr-fleurs",
+        filename: "ggml-medium-sr-fleurs.bin",
+        source: ModelSource::Safetensors {
+            header: include_bytes!("../model-headers/medium-sr-fleurs.ggml-header"),
+            parts: &[ModelPart {
+                url: "https://huggingface.co/Sagicc/whisper-medium-sr-fleurs/resolve/eb8d505/model.safetensors",
+                sha256: "779a9070179e1ebaff280bc0d0c1df930079ed0b4c8cffff20d456ae9099e4e7",
+                size: 3_055_544_360,
+            }],
+            tensor_count: 947,
+        },
     },
     ModelSpec {
         kind: "whisper",
         name: "medium",
         filename: "ggml-medium.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
+        source: ggml("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"),
     },
     ModelSpec {
         kind: "whisper",
         name: "small",
         filename: "ggml-small.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+        source: ggml("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"),
     },
 ];
 
@@ -90,12 +162,18 @@ pub fn check_engine(app: &AppHandle) -> Result<EngineState, String> {
     Ok(state)
 }
 
-pub fn install_engine(app: &AppHandle, model_name: Option<String>) -> Result<EngineState, String> {
+pub fn install_engine(
+    app: &AppHandle,
+    model_name: Option<String>,
+    control: &JobControl,
+) -> Result<EngineState, String> {
+    control.check()?;
     save_install_status(app, "installing", None)?;
     progress::emit(app, "download", "Getting the download ready...", Some(0.0));
     let paths = AppPaths::new(app)?;
     let client = Client::builder()
         .user_agent("saptac-model-downloader")
+        .timeout(Duration::from_secs(15))
         .build()
         .map_err(|err| format!("Could not create download client: {err}"))?;
 
@@ -104,8 +182,12 @@ pub fn install_engine(app: &AppHandle, model_name: Option<String>) -> Result<Eng
     for spec in [lookup_model(&selected_model)?] {
         let destination = paths.models_dir.join(spec.filename);
         if !destination.exists() {
-            if let Err(err) = download_to_path(app, &client, spec, &destination) {
-                let _ = save_install_status(app, "failed", Some(&err));
+            if let Err(err) = download_to_path(app, &client, spec, &destination, control) {
+                if control.is_cancelled() {
+                    let _ = check_engine(app);
+                } else {
+                    let _ = save_install_status(app, "failed", Some(&err));
+                }
                 return Err(err);
             }
         } else {
@@ -160,79 +242,143 @@ fn download_to_path(
     client: &Client,
     spec: &ModelSpec,
     destination: &Path,
+    control: &JobControl,
 ) -> Result<(), String> {
-    let tmp_path = destination.with_extension("bin.part");
+    let tmp_path = destination.with_extension(format!("bin.{}.part", std::process::id()));
+    let source_path = tmp_path.with_extension("safetensors.part");
+    let progress = |percent| progress::emit(app, "download", "Downloading speech model…", percent);
     let result = (|| -> Result<(), String> {
-        let mut response = client
-            .get(spec.url)
-            .send()
-            .map_err(|err| format!("We couldn't start the model download: {err}"))?
-            .error_for_status()
-            .map_err(|err| format!("We couldn't download the model: {err}"))?;
-        let total = response.content_length();
-        progress::emit(
-            app,
-            "download",
-            format!("Downloading {}...", spec.filename),
-            Some(0.0),
-        );
-        let mut file = fs::File::create(&tmp_path)
-            .map_err(|err| format!("Could not create {}: {err}", tmp_path.display()))?;
-        let mut buffer = [0_u8; 64 * 1024];
-        let mut downloaded = 0_u64;
-        let mut last_emitted_percent = 0.0_f32;
-
-        loop {
-            let read = response
-                .read(&mut buffer)
-                .map_err(|err| format!("Could not read model download: {err}"))?;
-            if read == 0 {
-                break;
+        match spec.source {
+            ModelSource::Ggml { url, sha256 } => {
+                let mut output = fs::File::create(&tmp_path)
+                    .map_err(|err| format!("Could not create the speech model file: {err}"))?;
+                download(client, url, sha256, &mut output, control, progress)?;
+                output
+                    .sync_all()
+                    .map_err(|err| format!("Could not save the speech model: {err}"))?;
             }
-            file.write_all(&buffer[..read])
-                .map_err(|err| format!("Could not write model file: {err}"))?;
-            downloaded += read as u64;
-            if let Some(total) = total {
-                let percent = ((downloaded as f32 / total as f32) * 100.0).clamp(0.0, 100.0);
-                if percent - last_emitted_percent >= 1.0 || percent >= 100.0 {
-                    progress::emit(
-                        app,
-                        "download",
-                        format!("Downloading {} ({:.0}%)", spec.filename, percent.floor()),
-                        Some(percent),
-                    );
-                    last_emitted_percent = percent;
-                }
-            } else if downloaded % (8 * 1024 * 1024) < read as u64 {
-                    progress::emit(
-                        app,
-                        "download",
-                        format!(
-                            "Downloading {} ({} MB so far)",
-                            spec.filename,
-                            downloaded / 1_048_576
-                        ),
-                    None,
+            ModelSource::Safetensors {
+                header,
+                parts,
+                tensor_count,
+            } => {
+                let mut output = BufWriter::new(
+                    fs::File::create(&tmp_path)
+                        .map_err(|err| format!("Could not create the speech model file: {err}"))?,
                 );
+                output
+                    .write_all(header)
+                    .map_err(|err| format!("Could not prepare the speech model: {err}"))?;
+                let total: u64 = parts.iter().map(|part| part.size).sum();
+                let mut downloaded = 0_u64;
+                let mut written_tensors = 0;
+                for part in parts {
+                    let mut source = fs::File::create(&source_path)
+                        .map_err(|err| format!("Could not create the temporary download: {err}"))?;
+                    download(
+                        client,
+                        part.url,
+                        Some(part.sha256),
+                        &mut source,
+                        control,
+                        |percent| {
+                            let done = downloaded as f64
+                                + part.size as f64 * f64::from(percent.unwrap_or_default()) / 100.0;
+                            progress(Some((100.0 * done / total as f64) as f32));
+                        },
+                    )?;
+                    drop(source);
+                    downloaded += part.size;
+                    progress::emit(
+                        app,
+                        "model-prepare",
+                        "Preparing the speech model for this Mac…",
+                        None,
+                    );
+                    written_tensors += safetensors::append_shard(&source_path, &mut output, || {
+                        control
+                            .check()
+                            .map_err(|error| io::Error::new(io::ErrorKind::Interrupted, error))
+                    })
+                    .map_err(|err| format!("Could not prepare the speech model: {err}"))?;
+                    fs::remove_file(&source_path).map_err(|err| {
+                        format!("Could not clear the temporary model download: {err}")
+                    })?;
+                }
+                if written_tensors != tensor_count {
+                    return Err("The speech model download is incomplete.".into());
+                }
+                output
+                    .flush()
+                    .and_then(|()| output.get_ref().sync_all())
+                    .map_err(|err| format!("Could not save the speech model: {err}"))?;
             }
         }
-        file.sync_all()
-            .map_err(|err| format!("Could not sync model file: {err}"))?;
+        control.check()?;
         fs::rename(&tmp_path, destination)
             .map_err(|err| format!("Could not save model {}: {err}", destination.display()))?;
-        progress::emit(
-            app,
-            "download",
-            format!("{} is ready.", spec.filename),
-            Some(100.0),
-        );
         Ok(())
     })();
 
     if result.is_err() {
         let _ = fs::remove_file(&tmp_path);
+        let _ = fs::remove_file(&source_path);
     }
     result
+}
+
+fn download(
+    client: &Client,
+    url: &str,
+    sha256: Option<&str>,
+    file: &mut fs::File,
+    control: &JobControl,
+    report: impl Fn(Option<f32>),
+) -> Result<(), String> {
+    control.check()?;
+    let mut response = client
+        .get(url)
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|err| format!("We couldn't download the speech model: {err}"))?;
+    let total = response.content_length().filter(|&size| size > 0);
+    let mut hasher = sha256.map(|_| Sha256::new());
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut downloaded = 0_u64;
+    let mut last_percent = 0.0;
+    report(total.map(|_| 0.0));
+    loop {
+        control.check()?;
+        let count = response
+            .read(&mut buffer)
+            .map_err(|err| format!("Could not read model download: {err}"))?;
+        if count == 0 {
+            break;
+        }
+        let bytes = &buffer[..count];
+        file.write_all(bytes)
+            .map_err(|err| format!("Could not write model file: {err}"))?;
+        if let Some(hasher) = &mut hasher {
+            hasher.update(bytes);
+        }
+        downloaded += count as u64;
+        if let Some(total) = total {
+            let percent = (100.0 * downloaded as f64 / total as f64).min(100.0) as f32;
+            if percent - last_percent >= 1.0 {
+                report(Some(percent));
+                last_percent = percent;
+            }
+        }
+    }
+    control.check()?;
+    if total.is_some_and(|total| total != downloaded)
+        || hasher
+            .zip(sha256)
+            .is_some_and(|(hasher, expected)| format!("{:x}", hasher.finalize()) != expected)
+    {
+        return Err("The speech model download did not pass verification. Try again.".into());
+    }
+    Ok(())
 }
 
 fn save_state(app: &AppHandle, state: &EngineState) -> Result<(), String> {

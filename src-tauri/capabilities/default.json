@@ -3,9 +3,5 @@
   "identifier": "default",
   "description": "Default app permissions",
   "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "dialog:default",
-    "opener:default"
-  ]
+  "permissions": []
 }

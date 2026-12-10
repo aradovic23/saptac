@@ -1,6 +1,8 @@
+use crate::jobs::JobControl;
 use crate::progress;
 use crate::srt;
 use serde::Serialize;
+use std::ffi::c_void;
 use std::path::Path;
 use tauri::{AppHandle, Emitter};
 use whisper_rs::{
@@ -20,25 +22,38 @@ pub fn transcribe_wav(
     wav_path: &Path,
     model_path: &Path,
     language_code: &str,
+    audio_start_seconds: f32,
+    control: &JobControl,
 ) -> Result<Vec<srt::Segment>, String> {
+    control.check()?;
     let samples = read_wav_samples(wav_path)?;
     if samples.is_empty() {
         return Err("The prepared audio file was empty.".to_string());
     }
 
-    let model_path = model_path
-        .to_str()
-        .ok_or_else(|| format!("This model path could not be read: {}", model_path.display()))?;
+    let model_path = model_path.to_str().ok_or_else(|| {
+        format!(
+            "This model path could not be read: {}",
+            model_path.display()
+        )
+    })?;
     let ctx = WhisperContext::new_with_params(model_path, WhisperContextParameters::default())
         .map_err(|err| format!("We couldn't load the speech model: {err}"))?;
     let mut state = ctx
         .create_state()
         .map_err(|err| format!("We couldn't start transcription: {err}"))?;
-    let params = build_params(app, language_code);
+    control.check()?;
+    let mut params = build_params(app, language_code, audio_start_seconds);
+    // The control is borrowed for the entire synchronous decode and state lifetime.
+    unsafe {
+        params.set_abort_callback(Some(abort_transcription));
+        params.set_abort_callback_user_data((control as *const JobControl).cast_mut().cast());
+    }
 
     state
         .full(params, &samples)
         .map_err(|err| format!("We couldn't finish transcription: {err}"))?;
+    control.check()?;
 
     let mut segments = Vec::new();
     for segment in state.as_iter() {
@@ -51,8 +66,9 @@ pub fn transcribe_wav(
             continue;
         }
 
-        let start_seconds = centiseconds_to_seconds(segment.start_timestamp());
-        let end_seconds = centiseconds_to_seconds(segment.end_timestamp());
+        let start_seconds =
+            centiseconds_to_seconds(segment.start_timestamp()) + audio_start_seconds;
+        let end_seconds = centiseconds_to_seconds(segment.end_timestamp()) + audio_start_seconds;
         segments.push(srt::Segment {
             start_seconds,
             end_seconds,
@@ -72,7 +88,15 @@ pub fn transcribe_wav(
     }
 }
 
-fn build_params<'a>(app: &AppHandle, language_code: &'a str) -> FullParams<'a, 'static> {
+unsafe extern "C" fn abort_transcription(user_data: *mut c_void) -> bool {
+    unsafe { &*user_data.cast::<JobControl>() }.is_cancelled()
+}
+
+fn build_params<'a>(
+    app: &AppHandle,
+    language_code: &'a str,
+    audio_start_seconds: f32,
+) -> FullParams<'a, 'static> {
     let mut params = FullParams::new(SamplingStrategy::BeamSearch {
         beam_size: 5,
         patience: 1.0,
@@ -104,29 +128,31 @@ fn build_params<'a>(app: &AppHandle, language_code: &'a str) -> FullParams<'a, '
 
     let transcript_app = app.clone();
     params.set_segment_callback_safe_lossy(move |segment: SegmentCallbackData| {
-        let start_seconds = centiseconds_to_seconds(segment.start_timestamp);
-        let end_seconds = centiseconds_to_seconds(segment.end_timestamp);
+        let start_seconds = centiseconds_to_seconds(segment.start_timestamp) + audio_start_seconds;
+        let end_seconds = centiseconds_to_seconds(segment.end_timestamp) + audio_start_seconds;
         let text = segment.text.trim().to_string();
         if text.is_empty() {
             return;
         }
-        let _ = transcript_app.emit(
-            "saptac://transcript",
-            TranscriptEvent {
-                segment_index: segment.segment,
-                start_seconds,
-                end_seconds,
-                text,
-            },
-        );
+        let event = TranscriptEvent {
+            segment_index: segment.segment,
+            start_seconds,
+            end_seconds,
+            text,
+        };
+        let _ = transcript_app.emit("saptac://transcript", event);
     });
 
     params
 }
 
 fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
-    let mut reader = hound::WavReader::open(path)
-        .map_err(|err| format!("We couldn't open the prepared audio file {}: {err}", path.display()))?;
+    let mut reader = hound::WavReader::open(path).map_err(|err| {
+        format!(
+            "We couldn't open the prepared audio file {}: {err}",
+            path.display()
+        )
+    })?;
     let spec = reader.spec();
 
     if spec.channels != 1 || spec.sample_rate != 16_000 {
@@ -158,7 +184,9 @@ fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
         },
         hound::SampleFormat::Float => reader
             .samples::<f32>()
-            .map(|sample| sample.map_err(|err| format!("We couldn't read the prepared audio: {err}")))
+            .map(|sample| {
+                sample.map_err(|err| format!("We couldn't read the prepared audio: {err}"))
+            })
             .collect(),
     }
 }
